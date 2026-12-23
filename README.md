@@ -14,3 +14,6 @@ An idea-to-physical-prototype workbench for makers, engineers and agentic system
 Design a small USB-powered desk status light with a readily available development module, a simple custom carrier only if justified, and printable enclosure. Compare a no-PCB version with a custom-board version. Produce editable schematic/PCB/CAD, exact component BOM, firmware and build notes, independent electrical/mechanical checks, and manufacturing bundle with delivered-cost range. No purchase or printer activation required. Physical bench verification is a subsequent milestone, not implied by DRC passing.
 
 See [roadmap](ROADMAP.md), [architecture](docs/architecture.md), [research notes](docs/research.md), and [experiment backlog](docs/experiments.md).
+
+## Photos and measured objects
+Another entry point is a photo or set of photos with a physical scale reference. Reconstruct visible geometry as a reference, capture critical dimensions manually, then make an editable parametric part or design around the object. No one-photo accuracy promise. Compare a simple non-structural replacement knob against held-out caliper dimensions and mating geometry. See [experiment and validation issue #1](https://github.com/pueo-labs/makey/issues/1).
