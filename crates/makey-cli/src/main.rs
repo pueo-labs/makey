@@ -6,6 +6,7 @@ use makey_core::doctor::run_doctor;
 use makey_core::estimate::run_estimate;
 use makey_core::init::{ProjectTemplate, init_project};
 use makey_core::ledger::{apply_patch, inspect_project, preview_diff, undo_last};
+use makey_core::mcp::serve_stdio;
 use makey_core::plan::run_plan;
 use makey_core::reconstruct::run_reconstruct;
 use makey_core::sandbox::ProjectSandbox;
@@ -92,10 +93,27 @@ enum Commands {
         #[arg(long, default_value = "out")]
         out: PathBuf,
     },
+    /// Run bounded JSON-RPC stdio MCP server scoped strictly to --project-root.
+    Mcp,
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if matches!(cli.command, Commands::Mcp) {
+        let code = match ProjectSandbox::new(&cli.project_root).and_then(|sb| {
+            let stdin = std::io::stdin();
+            let stdout = std::io::stdout();
+            serve_stdio(&sb, stdin.lock(), stdout.lock())
+        }) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("MCP server error [{}]: {}", err.code(), err);
+                ExitCode::from(1)
+            }
+        };
+        return code;
+    }
+
     match execute(&cli) {
         Ok(report) => {
             if cli.json {
@@ -194,6 +212,7 @@ fn execute(cli: &Cli) -> makey_core::error::MakeyResult<EvidenceReport> {
             let sandbox = ProjectSandbox::new(&cli.project_root)?;
             run_reconstruct(&sandbox, capture, out)
         }
+        Commands::Mcp => unreachable!("handled directly in main"),
     }
 }
 

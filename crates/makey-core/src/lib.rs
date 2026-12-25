@@ -7,6 +7,7 @@ pub mod error;
 pub mod estimate;
 pub mod init;
 pub mod ledger;
+pub mod mcp;
 pub mod plan;
 pub mod reconstruct;
 pub mod sandbox;
