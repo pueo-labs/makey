@@ -42,4 +42,4 @@ Silent overwrites destroy user CAD/EDA work. State mutations follow:
 
 ## Consequences
 - Every CLI check and MCP call runs the exact same Rust core, guaranteeing bit-for-bit parity on diagnostics and deterministic bundle ZIP digests.
-- Offline CI runs on `[self-hosted, pueo-linux]` with zero paid APIs, zero CAD license issues, and zero hardware side effects.
+- Offline CI runs on GitHub-hosted `ubuntu-latest` with zero paid APIs, MIT-clean separation from GPL/AGPL external CAD/slicer binaries, and zero hardware side effects.

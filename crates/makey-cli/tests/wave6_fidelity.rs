@@ -4,6 +4,7 @@ use makey_core::cad::{
 };
 use makey_core::catalog::run_catalog;
 use makey_core::check::run_check;
+use makey_core::estimate::run_estimate;
 use makey_core::init::{ProjectTemplate, init_project};
 use makey_core::reconstruct::{build_cylindrical_knob_mesh, run_reconstruct};
 use makey_core::sandbox::ProjectSandbox;
@@ -336,4 +337,167 @@ fn catalog_and_tier2_init_template_work() {
 
     let chk = run_check(&sb).unwrap();
     assert_eq!(chk.status, CheckStatus::Pass, "{:?}", chk.diagnostics);
+}
+
+fn write_box_obj(path: &Path, w: f64, d: f64, h: f64) {
+    let obj = format!(
+        "\
+# Closed box {w}x{d}x{h} mm
+v 0.0 0.0 0.0
+v {w} 0.0 0.0
+v {w} {d} 0.0
+v 0.0 {d} 0.0
+v 0.0 0.0 {h}
+v {w} 0.0 {h}
+v {w} {d} {h}
+v 0.0 {d} {h}
+f 1 3 2
+f 1 4 3
+f 5 6 7
+f 5 7 8
+f 1 2 6
+f 1 6 5
+f 2 3 7
+f 2 7 6
+f 3 4 8
+f 3 8 7
+f 4 1 5
+f 4 5 8
+"
+    );
+    std::fs::write(path, obj).unwrap();
+}
+
+#[test]
+fn reconstruct_obj_step_fiducial_calibration_and_part_py() {
+    let tmp = ScopedTempDir::new("makey_v030_recon").unwrap();
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+
+    // 1) Matching Wavefront OBJ reference mesh + matching fiducial_px calibration -> Pass + part.py
+    write_box_obj(&ws.join("ref.obj"), 28.0, 28.0, 18.0);
+    let mut cap: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(repo_root().join("fixtures/reconstruct/desk-knob-valid/capture.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    cap["reference_mesh_path"] = serde_json::json!("ref.obj");
+    cap["views"][0]["fiducial_px"] = serde_json::json!([[0.0, 0.0], [124.0, 0.0]]);
+    cap["views"][0]["fiducial_length_mm"] = serde_json::json!(10.0);
+    std::fs::write(
+        ws.join("capture.json"),
+        serde_json::to_vec_pretty(&cap).unwrap(),
+    )
+    .unwrap();
+
+    let sb = ProjectSandbox::new(&ws).unwrap();
+    let obj_ok = run_reconstruct(&sb, Path::new("capture.json"), Path::new("out_obj")).unwrap();
+    assert_eq!(obj_ok.status, CheckStatus::Pass, "{:?}", obj_ok.diagnostics);
+    assert_eq!(obj_ok.data["reference_mesh_comparison"]["format"], "obj");
+    assert_eq!(
+        obj_ok.data["reference_mesh_comparison"]["manifold_ok"],
+        true
+    );
+    assert_eq!(obj_ok.data["outputs"]["freecad_py"], "out_obj/part.py");
+    let py_txt = std::fs::read_to_string(ws.join("out_obj/part.py")).unwrap();
+    assert!(
+        py_txt.contains("body.exportStep"),
+        "expected FreeCAD body.exportStep call in part.py, got:\n{py_txt}"
+    );
+
+    // 2) Mismatched OBJ + mismatched fiducial scale -> both diagnostics fire
+    write_box_obj(&ws.join("ref.obj"), 36.0, 36.0, 18.0);
+    cap["views"][0]["fiducial_length_mm"] = serde_json::json!(20.0);
+    std::fs::write(
+        ws.join("capture.json"),
+        serde_json::to_vec_pretty(&cap).unwrap(),
+    )
+    .unwrap();
+    let obj_bad = run_reconstruct(&sb, Path::new("capture.json"), Path::new("out_bad")).unwrap();
+    assert_eq!(obj_bad.status, CheckStatus::Fail);
+    assert!(
+        obj_bad
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "RECON_REFERENCE_MESH_DEVIATION")
+    );
+    assert!(
+        obj_bad
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "RECON_SCALE_CALIBRATION_MISMATCH")
+    );
+
+    // 3) Matching & mismatched ISO-10303-21 STEP reference models
+    cap["views"][0]["fiducial_length_mm"] = serde_json::json!(10.0);
+    cap["reference_mesh_path"] = serde_json::json!("ref.step");
+    std::fs::write(
+        ws.join("capture.json"),
+        serde_json::to_vec_pretty(&cap).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("ref.step"),
+        "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1=CARTESIAN_POINT('',(0.0,0.0,0.0));\n#2=CARTESIAN_POINT('',(28.0,28.0,18.0));\nENDSEC;\nEND-ISO-10303-21;\n",
+    )
+    .unwrap();
+    let step_ok = run_reconstruct(&sb, Path::new("capture.json"), Path::new("out_step")).unwrap();
+    assert_eq!(
+        step_ok.status,
+        CheckStatus::Pass,
+        "{:?}",
+        step_ok.diagnostics
+    );
+    assert_eq!(step_ok.data["reference_mesh_comparison"]["format"], "step");
+
+    std::fs::write(
+        ws.join("ref.step"),
+        "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1=CARTESIAN_POINT('',(0.0,0.0,0.0));\n#2=CARTESIAN_POINT('',(40.0,40.0,18.0));\nENDSEC;\nEND-ISO-10303-21;\n",
+    )
+    .unwrap();
+    let step_bad =
+        run_reconstruct(&sb, Path::new("capture.json"), Path::new("out_step_bad")).unwrap();
+    assert_eq!(step_bad.status, CheckStatus::Fail);
+    assert!(
+        step_bad
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "RECON_REFERENCE_MESH_DEVIATION")
+    );
+}
+
+#[test]
+fn estimate_emits_dated_parts_availability_matrix() {
+    let tmp = ScopedTempDir::new("makey_v030_est").unwrap();
+    let ws = tmp.path().join("ws");
+    copy_dir_all(
+        &repo_root().join("fixtures/fleet-lantern/custom-carrier"),
+        &ws,
+    );
+
+    let mpath = ws.join("makey.project.json");
+    let mut manifest: ProjectManifest =
+        serde_json::from_slice(&std::fs::read(&mpath).unwrap()).unwrap();
+    manifest.parts[0].distributor = Some("DigiKey".to_string());
+    manifest.parts[0].availability_status = Some("in_stock_snapshot".to_string());
+    manifest.parts[0].availability_checked_date = Some("2026-12-25".to_string());
+    std::fs::write(&mpath, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+
+    let sb = ProjectSandbox::new(&ws).unwrap();
+    let est = run_estimate(&sb, 5).unwrap();
+    assert_eq!(est.status, CheckStatus::Pass, "{:?}", est.diagnostics);
+    assert_eq!(est.data["price_date"], "2026-12-25");
+    let avail = est.data["parts_availability"]
+        .as_array()
+        .expect("parts_availability array");
+    assert_eq!(avail.len(), manifest.parts.len());
+    assert_eq!(avail[0]["distributor"], "DigiKey");
+    assert_eq!(avail[0]["availability_status"], "in_stock_snapshot");
+    assert_eq!(avail[0]["availability_checked_date"], "2026-12-25");
+    assert!(
+        avail
+            .iter()
+            .skip(1)
+            .all(|row| row["availability_checked_date"].as_str().is_some())
+    );
 }

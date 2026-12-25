@@ -16,8 +16,7 @@ concurrency:
 jobs:
   verify:
     name: Build, Lint, Test & Offline Hardware Gates
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Linux, X64, pueo-linux]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       CARGO_TERM_COLOR: always
@@ -28,20 +27,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify Rust toolchain and configure per-run target dir
+      - name: Configure Rust toolchain and external target dir
         run: |
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/makey-target" >> "$GITHUB_ENV"
           export PATH="$HOME/.cargo/bin:$PATH"
-          for tool in rustc cargo rustfmt; do
-            if ! command -v "$tool" >/dev/null 2>&1; then
-              echo "Required tool '$tool' not found on self-hosted runner PATH"
-              exit 1
-            fi
-          done
           rustc --version
           cargo --version
           cargo clippy --version
+          python3 --version
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -52,7 +46,7 @@ jobs:
       - name: Run unit and integration tests
         run: cargo test --workspace
 
-      - name: Verify CLI end-to-end positive, negative, deterministic ZIP, and benchmark gates
+      - name: Verify CLI end-to-end positive, negative, deterministic ZIP, benchmark & MCP smoke gates
         run: |
           cargo build --workspace
           BIN="$CARGO_TARGET_DIR/debug/makey"
@@ -118,9 +112,63 @@ jobs:
           test "$SHA1" = "$SHA2"
 
           "$BIN" --project-root . bench --json
+          python3 scripts/run_agent_bench.py --smoke-test --makey-bin "$BIN" --repo-root .
 
           if [ -n "$(git status --porcelain)" ]; then
             echo "Workspace became dirty during CI checks:"
             git status --short
             exit 1
           fi
+
+  external-cad-tools:
+    name: Real OpenSCAD & FreeCADCmd STEP Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Install OpenSCAD, FreeCAD, and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends openscad freecad xvfb
+
+      - name: Build Makey CLI binary
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/makey-target" >> "$GITHUB_ENV"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo build --workspace
+
+      - name: Verify doctor detection, OpenSCAD CSG compile, and FreeCADCmd STEP exports
+        run: |
+          BIN="$CARGO_TARGET_DIR/debug/makey"
+          test -x "$BIN"
+
+          DOC_JSON="$("$BIN" doctor --json)"
+          echo "$DOC_JSON"
+          python3 -c 'import json, sys; d = json.loads(sys.stdin.read())["tool_versions"]; assert all(d[k]["installed"] is True for k in ("openscad", "freecadcmd")), d' <<<"$DOC_JSON"
+
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          cp -r fixtures/reconstruct/desk-knob-valid "$TMP_DIR/knob"
+          "$BIN" --project-root "$TMP_DIR/knob" reconstruct --capture capture.json --out out --json > "$TMP_DIR/recon.json"
+          test -s "$TMP_DIR/knob/out/part.step"
+          grep -q "ISO-10303-21" "$TMP_DIR/knob/out/part.step"
+
+          xvfb-run -a openscad -o "$TMP_DIR/carrier.stl" fixtures/fleet-lantern/custom-carrier/cad/enclosure.scad
+          test -s "$TMP_DIR/carrier.stl"
+          xvfb-run -a openscad -o "$TMP_DIR/tier2.stl" fixtures/benchmarks/tier2-desk-console/cad/enclosure.scad
+          test -s "$TMP_DIR/tier2.stl"
+          xvfb-run -a openscad -o "$TMP_DIR/knob.stl" "$TMP_DIR/knob/out/part.scad"
+          test -s "$TMP_DIR/knob.stl"
+
+          cp -r fixtures/fleet-lantern/custom-carrier "$TMP_DIR/carrier"
+          "$BIN" --project-root "$TMP_DIR/carrier" export --out bundle --json > "$TMP_DIR/export.json"
+          python3 -c 'import sys, zipfile; zf = zipfile.ZipFile(sys.argv[1]); assert "fab/enclosure/enclosure.step" in zf.namelist(), zf.namelist(); data = zf.read("fab/enclosure/enclosure.step").decode("utf-8", errors="replace"); assert "ISO-10303-21" in data and "CARTESIAN_POINT" in data; print("Verified real FreeCADCmd enclosure.step inside bundle ZIP.")' "$TMP_DIR/carrier/bundle/makey-bundle-fleet-lantern-carrier-rev1.zip"

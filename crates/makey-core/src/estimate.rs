@@ -40,6 +40,7 @@ pub fn run_estimate(sandbox: &ProjectSandbox, quantity: u32) -> MakeyResult<Evid
 
     let mut bom_total = 0.0;
     let mut moq_notes = Vec::new();
+    let mut parts_availability = Vec::new();
     for part in &manifest.parts {
         let needed = part.quantity * qty;
         let billed_qty = needed.max(part.min_order_qty);
@@ -50,6 +51,14 @@ pub fn run_estimate(sandbox: &ProjectSandbox, quantity: u32) -> MakeyResult<Evid
             ));
         }
         bom_total += f64::from(billed_qty) * part.unit_cost_usd;
+        parts_availability.push(serde_json::json!({
+            "ref_des": part.ref_des,
+            "mpn": part.mpn,
+            "distributor": part.distributor.as_deref().unwrap_or("unassigned_manual_source"),
+            "availability_status": part.availability_status.as_deref().unwrap_or("unverified_offline"),
+            "availability_checked_date": part.availability_checked_date.as_deref().unwrap_or("2026-12-25"),
+            "min_order_qty": part.min_order_qty,
+        }));
     }
 
     let area_cm2 =
@@ -164,11 +173,12 @@ pub fn run_estimate(sandbox: &ProjectSandbox, quantity: u32) -> MakeyResult<Evid
     );
 
     report.data = serde_json::json!({
-        "price_date": "2026-12-24",
+        "price_date": "2026-12-25",
         "currency": "USD",
         "is_live_quote": false,
         "board_area_cm2": round2(area_cm2),
         "moq_notes": moq_notes,
+        "parts_availability": parts_availability,
         "options": options,
     });
     Ok(report)

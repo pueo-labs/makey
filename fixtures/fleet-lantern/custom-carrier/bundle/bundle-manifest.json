@@ -4,7 +4,7 @@
   "source_revision": 1,
   "source_hashes": {
     "cad/enclosure.3mf": "29dbacee2efaa396778d1c9646a3bb2cee5430cfa70bce8c545cbc649cd4ee82",
-    "cad/enclosure.py": "86c881c8991f01f76d8d0224f85a4c642c0970b2a33b33034197f0202ff94df4",
+    "cad/enclosure.py": "aca790cf2a7babb9efe2fcd355a6baaa7815f4f8324755b779ccf6cf36ff6f16",
     "cad/enclosure.scad": "857ce136c9a76121f7a99ab22199c9dcc9f6583d942f63e669568cc1897c6d8a",
     "cad/enclosure.stl": "694977df48bf5ce8cbc09bfb9034b6b77b511ff61ce476ffefdf4862f2be1a6f",
     "eda/fleet_lantern.kicad_pcb": "0daf95000c99679e6ab4526d45dc3ebb0a3250499bf5891f446837528692177f",
@@ -19,9 +19,9 @@
     "makey.project.json": "eba58c78e83bc6ca8884583eca7ab8accd858cefebe44a06a1025e4f8b0bd582"
   },
   "bundle_files": {
-    "evidence/check-report.json": "2ad9775bb62924c5bae1cbab193dcb941126494146aaf54585e9199a9c2baf83",
+    "evidence/check-report.json": "4862e1ada4ea9416534641309661b951a7ed137e72eb6d3b51f5917ed6a385b9",
     "fab/enclosure/enclosure.3mf": "29dbacee2efaa396778d1c9646a3bb2cee5430cfa70bce8c545cbc649cd4ee82",
-    "fab/enclosure/enclosure.py": "86c881c8991f01f76d8d0224f85a4c642c0970b2a33b33034197f0202ff94df4",
+    "fab/enclosure/enclosure.py": "aca790cf2a7babb9efe2fcd355a6baaa7815f4f8324755b779ccf6cf36ff6f16",
     "fab/enclosure/enclosure.scad": "857ce136c9a76121f7a99ab22199c9dcc9f6583d942f63e669568cc1897c6d8a",
     "fab/enclosure/enclosure.stl": "694977df48bf5ce8cbc09bfb9034b6b77b511ff61ce476ffefdf4862f2be1a6f",
     "fab/pcb/bom.csv": "dfbcfe5687fdeaa517f5666b65db878bc241d0ae2ae58a999bab94677f5f28c7",

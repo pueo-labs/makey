@@ -3,11 +3,12 @@ use crate::doctor::probe_external_tools;
 use crate::error::{MakeyError, MakeyResult};
 use crate::ledger::load_manifest;
 use crate::sandbox::ProjectSandbox;
-use crate::schema::{EvidenceReport, MANIFEST_FILENAME, sha256_file};
+use crate::schema::{Diagnostic, EvidenceReport, MANIFEST_FILENAME, Severity, sha256_file};
 use crate::temp::ScopedTempDir;
 use serde::Serialize;
+use serde_json::Value;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use zip::ZipArchive;
 
@@ -28,6 +29,17 @@ pub struct SlicePreviewReport {
     pub estimated_print_minutes: u32,
     pub slicer_backend: String,
     pub print_dispatched: bool,
+    pub slicer_warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BambuSliceMetrics {
+    pub used_g: Option<f64>,
+    pub minutes: u32,
+    pub layers: Option<u32>,
+    pub wall_loops: Option<u32>,
+    pub infill_percent: Option<u32>,
+    pub warning_message: Option<String>,
 }
 
 /// Computes an offline local slicing preview using pinned Bambu printer,
@@ -60,7 +72,7 @@ pub fn run_preview(
         .or(manifest.artifacts.enclosure_stl.as_deref())
         .unwrap_or("");
 
-    let mut mesh_abs: Option<std::path::PathBuf> = None;
+    let mut mesh_abs: Option<PathBuf> = None;
     let (bbox_mm, vol_cm3, used_mesh) = if !mesh_rel.is_empty() {
         let p = sandbox.resolve_existing(Path::new(mesh_rel))?;
         report
@@ -95,6 +107,9 @@ pub fn run_preview(
     let mut filament_grams = (vol_cm3 * density_g_cm3 * effective_fill * 100.0).round() / 100.0;
     let mut layers = (bbox_mm[2] / layer_height_mm.max(0.08)).ceil() as u32;
     let mut minutes = ((filament_grams / 16.0) * 60.0).ceil().max(8.0) as u32;
+    let mut wall_loops = 2u32;
+    let mut infill_percent = 15u32;
+    let mut slicer_warnings = Vec::new();
 
     let bambu_bin = report
         .tool_versions
@@ -104,29 +119,61 @@ pub fn run_preview(
         .map(str::to_string);
 
     let backend = match (bambu_bin, mesh_abs.as_deref()) {
-        (Some(bin), Some(mpath)) => match invoke_bambu_slice(&bin, mpath) {
-            Ok(Some((g, mins, lyr))) => {
-                filament_grams = g;
-                minutes = mins.max(1);
-                if lyr > 0 {
-                    layers = lyr;
+        (Some(bin), Some(mpath)) => {
+            match invoke_bambu_slice(&bin, mpath, printer, material, layer_height_mm) {
+                Ok(Some(metrics)) => {
+                    if let Some(g) = metrics.used_g
+                        && g > 0.0
+                    {
+                        filament_grams = g;
+                    } else {
+                        report.coverage_limits.push(
+                            "bambu-studio CLI returned 0.0g filament mass (inherited filament profile density); retained mesh-derived filament mass alongside real slicer time/wall/infill metrics."
+                                .to_string(),
+                        );
+                    }
+                    minutes = metrics.minutes.max(1);
+                    if let Some(lyr) = metrics.layers
+                        && lyr > 0
+                    {
+                        layers = lyr;
+                    }
+                    if let Some(w) = metrics.wall_loops {
+                        wall_loops = w;
+                    }
+                    if let Some(inf) = metrics.infill_percent {
+                        infill_percent = inf;
+                    }
+                    if let Some(warn_msg) = metrics.warning_message {
+                        slicer_warnings.push(warn_msg.clone());
+                        report.push_diag(Diagnostic {
+                            severity: Severity::Info,
+                            code: "SLICER_PRINTABILITY_WARNING".to_string(),
+                            design_object: used_mesh.clone(),
+                            message: warn_msg,
+                            evidence: "bambu-studio result.json warning_message".to_string(),
+                            remediation:
+                                "Review orientation/supports in Bambu Studio before manual SD-card export."
+                                    .to_string(),
+                        });
+                    }
+                    "bambu-studio-cli".to_string()
                 }
-                "bambu-studio-cli".to_string()
+                Ok(None) => {
+                    report.coverage_limits.push(
+                        "bambu-studio CLI ran without readable slice metrics; fell back to deterministic mesh-derived geometry estimate."
+                            .to_string(),
+                    );
+                    "makey-offline-mesh-estimator".to_string()
+                }
+                Err(err) => {
+                    report.coverage_limits.push(format!(
+                        "bambu-studio CLI slice failed ({err}); fell back to deterministic mesh-derived geometry estimate."
+                    ));
+                    "makey-offline-mesh-estimator".to_string()
+                }
             }
-            Ok(None) => {
-                report.coverage_limits.push(
-                    "bambu-studio CLI ran without Metadata/slice_info.config output; fell back to deterministic mesh-derived geometry estimate."
-                        .to_string(),
-                );
-                "makey-offline-mesh-estimator".to_string()
-            }
-            Err(err) => {
-                report.coverage_limits.push(format!(
-                    "bambu-studio CLI slice failed ({err}); fell back to deterministic mesh-derived geometry estimate."
-                ));
-                "makey-offline-mesh-estimator".to_string()
-            }
-        },
+        }
         _ => {
             report.coverage_limits.push(
                 "bambu-studio not installed; deterministic mesh-derived geometry estimate only (no G-code generation or print dispatch)."
@@ -147,8 +194,8 @@ pub fn run_preview(
         material_profile: material.to_string(),
         process_profile: format!("{layer_height_mm:.2}mm Standard @BBL"),
         layer_height_mm,
-        wall_loops: 2,
-        infill_percent: 15,
+        wall_loops,
+        infill_percent,
         mesh_file: used_mesh,
         bbox_mm,
         part_volume_cm3: (vol_cm3 * 100.0).round() / 100.0,
@@ -158,45 +205,230 @@ pub fn run_preview(
         estimated_print_minutes: minutes,
         slicer_backend: backend,
         print_dispatched: false,
+        slicer_warnings,
     };
 
     report.data = serde_json::to_value(preview)?;
     Ok(report)
 }
 
-fn invoke_bambu_slice(bin: &str, mesh_path: &Path) -> Result<Option<(f64, u32, u32)>, String> {
+fn find_bbl_profiles_dir(bin: &str) -> Option<PathBuf> {
+    let bin_path = Path::new(bin);
+    let mut candidates = Vec::new();
+    if let Some(parent) = bin_path.parent() {
+        candidates.push(parent.join("resources").join("profiles").join("BBL"));
+        if let Some(gp) = parent.parent() {
+            candidates.push(gp.join("Resources").join("profiles").join("BBL"));
+        }
+    }
+    candidates.push(PathBuf::from(
+        r"C:\Program Files\Bambu Studio\resources\profiles\BBL",
+    ));
+    candidates.push(PathBuf::from(
+        "/usr/share/BambuStudio/resources/profiles/BBL",
+    ));
+    candidates.into_iter().find(|p| p.is_dir())
+}
+
+fn resolve_bbl_profiles(
+    bbl_dir: &Path,
+    printer: &str,
+    material: &str,
+    layer_height_mm: f64,
+) -> (Option<String>, Option<String>) {
+    let p_low = printer.to_ascii_lowercase();
+    let (machine_file, machine_tag) = if p_low.contains("a1 mini") {
+        ("Bambu Lab A1 mini 0.4 nozzle.json", "A1M")
+    } else if p_low.contains("a1") {
+        ("Bambu Lab A1 0.4 nozzle.json", "A1")
+    } else if p_low.contains("p1s") {
+        ("Bambu Lab P1S 0.4 nozzle.json", "X1C")
+    } else {
+        ("Bambu Lab X1 Carbon 0.4 nozzle.json", "X1C")
+    };
+
+    let proc_preferred = format!("{layer_height_mm:.2}mm Standard @BBL {machine_tag}.json");
+    let proc_fallback = format!("0.20mm Standard @BBL {machine_tag}.json");
+    let m_path = bbl_dir.join("machine").join(machine_file);
+    let p_path = if bbl_dir.join("process").join(&proc_preferred).is_file() {
+        bbl_dir.join("process").join(&proc_preferred)
+    } else {
+        bbl_dir.join("process").join(&proc_fallback)
+    };
+    let settings = if m_path.is_file() && p_path.is_file() {
+        Some(format!("{};{}", m_path.display(), p_path.display()))
+    } else {
+        None
+    };
+
+    let m_low = material.to_ascii_lowercase();
+    let fil_candidates: &[&str] = if m_low.contains("petg") {
+        &[
+            "Bambu PETG Basic @BBL A1M.json",
+            "Generic PETG @BBL A1M.json",
+            "Bambu PETG Basic @BBL X1C.json",
+        ]
+    } else if m_low.contains("matte") {
+        &[
+            "Bambu PLA Matte @BBL A1M.json",
+            "Bambu PLA Matte @BBL X1C.json",
+        ]
+    } else {
+        &[
+            "Bambu PLA Basic @BBL A1M.json",
+            "Bambu PLA Basic @BBL X1C.json",
+        ]
+    };
+    let fil_path = fil_candidates
+        .iter()
+        .map(|f| bbl_dir.join("filament").join(f))
+        .find(|p| p.is_file())
+        .map(|p| p.display().to_string());
+
+    (settings, fil_path)
+}
+
+fn invoke_bambu_slice(
+    bin: &str,
+    mesh_path: &Path,
+    printer: &str,
+    material: &str,
+    layer_height_mm: f64,
+) -> Result<Option<BambuSliceMetrics>, String> {
     let tmp = ScopedTempDir::new("makey-bambu").map_err(|e| e.to_string())?;
+    let abs_mesh = std::fs::canonicalize(mesh_path).unwrap_or_else(|_| mesh_path.to_path_buf());
+    let mut cmd = Command::new(bin);
+    cmd.current_dir(tmp.path());
+    if let Some(bbl_dir) = find_bbl_profiles_dir(bin) {
+        let (settings, filament) =
+            resolve_bbl_profiles(&bbl_dir, printer, material, layer_height_mm);
+        if let Some(s) = settings {
+            cmd.arg("--load-settings").arg(s);
+        }
+        if let Some(f) = filament {
+            cmd.arg("--load-filaments").arg(f);
+        }
+    }
     let out_3mf = tmp.path().join("sliced.3mf");
-    let output = Command::new(bin)
-        .arg("--outputdir")
-        .arg(tmp.path())
+    let output = cmd
+        .arg("--arrange")
+        .arg("1")
         .arg("--slice")
         .arg("0")
+        .arg("--outputdir")
+        .arg(tmp.path())
         .arg("--export-3mf")
         .arg("sliced.3mf")
-        .arg(mesh_path)
+        .arg(&abs_mesh)
         .output()
         .map_err(|e| e.to_string())?;
-    if !output.status.success() || !out_3mf.exists() {
+    if !output.status.success() {
         return Err(format!(
             "exit={} stderr={}",
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let bytes = std::fs::read(&out_3mf).map_err(|e| e.to_string())?;
-    let mut archive = ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
-    for i in 0..archive.len() {
-        let f = archive.by_index(i).map_err(|e| e.to_string())?;
-        if f.name().eq_ignore_ascii_case("Metadata/slice_info.config") {
-            let mut xml = String::new();
-            f.take(4 * 1024 * 1024)
-                .read_to_string(&mut xml)
-                .map_err(|e| e.to_string())?;
-            return Ok(parse_bambu_slice_info_xml(&xml));
+
+    let result_json_path = tmp.path().join("result.json");
+    let mut metrics = if result_json_path.is_file() {
+        let txt = std::fs::read_to_string(&result_json_path).map_err(|e| e.to_string())?;
+        parse_bambu_result_json(&txt)
+    } else {
+        None
+    };
+
+    if out_3mf.is_file() {
+        let bytes = std::fs::read(&out_3mf).map_err(|e| e.to_string())?;
+        if let Ok(mut archive) = ZipArchive::new(std::io::Cursor::new(bytes)) {
+            for i in 0..archive.len() {
+                if let Ok(f) = archive.by_index(i)
+                    && f.name().eq_ignore_ascii_case("Metadata/slice_info.config")
+                {
+                    let mut xml = String::new();
+                    if f.take(4 * 1024 * 1024).read_to_string(&mut xml).is_ok()
+                        && let Some((g, mins, lyr)) = parse_bambu_slice_info_xml(&xml)
+                    {
+                        if let Some(ref mut m) = metrics {
+                            if g > 0.0 && m.used_g.unwrap_or(0.0) <= 0.0 {
+                                m.used_g = Some(g);
+                            }
+                            if lyr > 0 {
+                                m.layers = Some(lyr);
+                            }
+                            if m.minutes == 0 {
+                                m.minutes = mins;
+                            }
+                        } else {
+                            metrics = Some(BambuSliceMetrics {
+                                used_g: Some(g),
+                                minutes: mins,
+                                layers: (lyr > 0).then_some(lyr),
+                                wall_loops: None,
+                                infill_percent: None,
+                                warning_message: None,
+                            });
+                        }
+                    }
+                    break;
+                }
+            }
         }
     }
-    Ok(None)
+
+    Ok(metrics)
+}
+
+/// Parses Bambu Studio CLI's `result.json` output into structured slice metrics.
+pub fn parse_bambu_result_json(json_str: &str) -> Option<BambuSliceMetrics> {
+    let val: Value = serde_json::from_str(json_str).ok()?;
+    let rc = val
+        .get("return_code")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(-1);
+    if rc != 0 {
+        return None;
+    }
+    let plate = val.get("sliced_plates")?.as_array()?.first()?;
+    let total_sec = plate
+        .get("total_predication")
+        .or_else(|| plate.get("main_predication"))
+        .and_then(|v| v.as_f64())
+        .filter(|v| v.is_finite() && *v > 0.0)?;
+    let minutes = (total_sec / 60.0).ceil().max(1.0) as u32;
+
+    let used_g = plate
+        .get("filaments")
+        .and_then(|f| f.as_array())
+        .and_then(|arr| arr.first())
+        .and_then(|f| f.get("total_used_g").or_else(|| f.get("main_used_g")))
+        .and_then(|v| v.as_f64())
+        .filter(|g| g.is_finite() && *g > 0.0)
+        .map(|g| (g * 100.0).round() / 100.0);
+
+    let wall_loops = val
+        .get("wall_loops")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as u32);
+    let infill_percent = val
+        .get("sparse_infill_density")
+        .and_then(|v| v.as_f64())
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .map(|v| v.round() as u32);
+    let warning_message = plate
+        .get("warning_message")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    Some(BambuSliceMetrics {
+        used_g,
+        minutes,
+        layers: None,
+        wall_loops,
+        infill_percent,
+        warning_message,
+    })
 }
 
 /// Parses Bambu Studio's `Metadata/slice_info.config` XML into `(grams, minutes, layers)`.
@@ -278,5 +510,26 @@ mod tests {
 </config>"#;
         let parsed = parse_bambu_slice_info_xml(xml).unwrap();
         assert_eq!(parsed, (18.42, 39, 130));
+    }
+
+    #[test]
+    fn parses_bambu_cli_result_json() {
+        let json_txt = r#"{
+          "return_code": 0,
+          "error_string": "Success.",
+          "sparse_infill_density": 20.0,
+          "wall_loops": 2,
+          "sliced_plates": [{
+            "total_predication": 4612.27,
+            "filaments": [{"id": 1, "total_used_g": 21.35}],
+            "warning_message": "It seems object enclosure.stl has floating cantilever."
+          }]
+        }"#;
+        let m = parse_bambu_result_json(json_txt).unwrap();
+        assert_eq!(m.used_g, Some(21.35));
+        assert_eq!(m.minutes, 77);
+        assert_eq!(m.wall_loops, Some(2));
+        assert_eq!(m.infill_percent, Some(20));
+        assert!(m.warning_message.unwrap().contains("floating cantilever"));
     }
 }

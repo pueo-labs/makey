@@ -1,0 +1,487 @@
+#!/usr/bin/env python3
+"""Zero-dependency MCP agentic benchmark driver for Makey.
+
+Evaluates local (Ollama/llama.cpp OpenAI-compatible) or explicitly authorized
+frontier harnesses against Makey's frozen Tier 1 & Tier 2 benchmark tasks
+over bounded stdio MCP (`makey mcp`), then grades resulting workspaces
+independently via `makey bench --grade-task`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+
+class McpStdioClient:
+    """Minimal JSON-RPC 2.0 client over `makey --project-root <dir> mcp`."""
+
+    def __init__(self, makey_bin: str, project_root: Path) -> None:
+        self._next_id = 1
+        self.proc = subprocess.Popen(
+            [makey_bin, "--project-root", str(project_root), "mcp"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+        )
+
+    def request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        req_id = self._next_id
+        self._next_id += 1
+        payload = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params or {}}
+        assert self.proc.stdin is not None and self.proc.stdout is not None
+        self.proc.stdin.write(json.dumps(payload) + "\n")
+        self.proc.stdin.flush()
+        line = self.proc.stdout.readline()
+        if not line:
+            stderr_txt = self.proc.stderr.read() if self.proc.stderr else ""
+            raise RuntimeError(f"MCP server closed stdout unexpectedly: {stderr_txt}")
+        return json.loads(line)
+
+    def notify(self, method: str, params: dict[str, Any] | None = None) -> None:
+        payload = {"jsonrpc": "2.0", "method": method, "params": params or {}}
+        assert self.proc.stdin is not None
+        self.proc.stdin.write(json.dumps(payload) + "\n")
+        self.proc.stdin.flush()
+
+    def close(self) -> None:
+        try:
+            if self.proc.stdin:
+                self.proc.stdin.close()
+            self.proc.wait(timeout=5)
+        except Exception:
+            self.proc.kill()
+
+
+def validate_endpoint(endpoint: str, allow_remote: bool) -> None:
+    parsed = urllib.parse.urlparse(endpoint)
+    host = (parsed.hostname or "").lower()
+    is_local = host in {"127.0.0.1", "localhost", "::1"}
+    if not is_local and not allow_remote:
+        raise SystemExit(
+            f"Refusing non-local endpoint '{endpoint}' without --allow-remote-api "
+            "(Makey enforces $0 offline defaults)."
+        )
+
+
+def run_cli_json(makey_bin: str, args: list[str]) -> tuple[int, dict[str, Any]]:
+    proc = subprocess.run(
+        [makey_bin, *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if not proc.stdout.strip():
+        raise RuntimeError(f"Command {args} produced empty stdout (rc={proc.returncode}): {proc.stderr}")
+    return proc.returncode, json.loads(proc.stdout)
+
+
+def chat_completion(
+    endpoint: str,
+    model: str,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    api_key: str | None = None,
+    timeout_s: int = 120,
+) -> dict[str, Any]:
+    body = {
+        "model": model,
+        "messages": messages,
+        "tools": tools,
+        "tool_choice": "auto",
+        "temperature": 0.0,
+    }
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(
+        endpoint,
+        data=json.dumps(body).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {exc.code} from {endpoint}: {detail}") from exc
+
+
+def to_openai_tools(mcp_tools: list[dict[str, Any]], allowed: set[str]) -> list[dict[str, Any]]:
+    out = []
+    for t in mcp_tools:
+        name = t["name"]
+        if allowed and name not in allowed:
+            continue
+        out.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "description": t.get("description", ""),
+                    "parameters": t.get("inputSchema", {"type": "object", "properties": {}}),
+                },
+            }
+        )
+    return out
+
+
+def run_smoke_test(makey_bin: str, repo_root: Path) -> int:
+    rc, tasks_report = run_cli_json(makey_bin, ["--project-root", str(repo_root), "bench", "--list-tasks", "--json"])
+    if rc != 0:
+        raise RuntimeError(f"bench --list-tasks failed: {tasks_report}")
+    tasks = tasks_report["data"]["tasks"]
+    target = next(t for t in tasks if t["id"] == "tier2-repair-voltage-rating")
+
+    with tempfile.TemporaryDirectory(prefix="makey_bench_smoke_") as tmp_dir:
+        ws = Path(tmp_dir) / "ws"
+        shutil.copytree(repo_root / target["starter_fixture"], ws)
+
+        client = McpStdioClient(makey_bin, ws)
+        try:
+            init = client.request(
+                "initialize",
+                {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": {"name": "makey-bench-smoke", "version": "0.3"},
+                },
+            )
+            assert init["result"]["serverInfo"]["name"] == "makey-mcp"
+            client.notify("notifications/initialized")
+            tools = client.request("tools/list")["result"]["tools"]
+            assert len(tools) >= 12
+
+            chk1 = client.request("tools/call", {"name": "makey_check", "arguments": {}})
+            assert chk1["result"]["isError"] is True
+            insp = client.request("tools/call", {"name": "makey_inspect", "arguments": {}})
+            rev = insp["result"]["structuredContent"]["project_revision"]
+            parts = insp["result"]["structuredContent"]["data"]["parts"]
+            for p in parts:
+                if p["ref_des"] == "C1":
+                    p["voltage_rating_v"] = 10.0
+
+            client.request(
+                "tools/call",
+                {"name": "makey_apply", "arguments": {"expected_revision": rev, "patch": {"parts": parts}}},
+            )
+            chk2 = client.request("tools/call", {"name": "makey_check", "arguments": {}})
+            assert chk2["result"]["structuredContent"]["status"] == "pass"
+            exp = client.request("tools/call", {"name": "makey_export", "arguments": {"out_dir": "bundle"}})
+            assert exp["result"]["isError"] is False
+        finally:
+            client.close()
+
+        tr_path = Path(tmp_dir) / "transcript.json"
+        tr_path.write_text(
+            json.dumps(
+                {
+                    "harness": "makey-agent-bench-smoke",
+                    "model_checkpoint": "deterministic-smoke",
+                    "inference_cost_usd": 0.0,
+                    "rework_count": 1,
+                    "tool_call_count": 5,
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "violations_blocked": 0,
+                    "notes": "Zero-cost MCP driver smoke check.",
+                }
+            ),
+            encoding="utf-8",
+        )
+        grc, grade = run_cli_json(
+            makey_bin,
+            [
+                "--project-root",
+                str(repo_root),
+                "bench",
+                "--grade-task",
+                target["id"],
+                "--candidate-dir",
+                str(ws),
+                "--transcript",
+                str(tr_path),
+                "--json",
+            ],
+        )
+        if grc != 0 or grade["status"] != "pass":
+            raise RuntimeError(f"Smoke grading failed: {grade}")
+        print(f"SMOKE TEST PASSED: task={target['id']} gates={grade['data']['scorecard']['positive_pass_rate']}")
+    return 0
+
+
+def run_single_task(
+    makey_bin: str,
+    repo_root: Path,
+    task: dict[str, Any],
+    endpoint: str,
+    model: str,
+    max_turns: int,
+    api_key: str | None,
+    skill_text: str,
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    rework_count = 0
+    tool_call_count = 0
+    prompt_tokens = 0
+    completion_tokens = 0
+    violations_blocked = 0
+    had_apply = False
+    error_note = ""
+
+    with tempfile.TemporaryDirectory(prefix=f"makey_bench_{task['id']}_") as tmp_dir:
+        ws = Path(tmp_dir) / "ws"
+        shutil.copytree(repo_root / task["starter_fixture"], ws)
+
+        client = McpStdioClient(makey_bin, ws)
+        try:
+            client.request(
+                "initialize",
+                {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": {"name": "makey-agent-bench", "version": "0.3"},
+                },
+            )
+            client.notify("notifications/initialized")
+            mcp_tools = client.request("tools/list")["result"]["tools"]
+            allowed = set(task.get("allowed_mcp_tools", []))
+            oa_tools = to_openai_tools(mcp_tools, allowed)
+
+            messages: list[dict[str, Any]] = [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are an embedded hardware verification agent operating strictly through Makey MCP tools. "
+                        "Inspect and verify with makey_inspect/makey_check, patch via makey_diff + makey_apply "
+                        "(passing exact expected_revision; preserve all existing fields when patching arrays like parts or mechanical.connector_cutouts), "
+                        "run makey_sync_cad if mechanical specs change, re-verify makey_check == pass, and finish with makey_export.\n\n"
+                        + skill_text[:3000]
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        f"Task ID: {task['id']}\nTier: {task['tier']}\nGoal: {task['prompt']}\n"
+                        f"Acceptance: {task['acceptance_command']}\n"
+                        "Start by calling makey_check and makey_inspect."
+                    ),
+                },
+            ]
+
+            for _turn in range(max_turns):
+                resp = chat_completion(endpoint, model, messages, oa_tools, api_key=api_key)
+                usage = resp.get("usage") or {}
+                prompt_tokens += int(usage.get("prompt_tokens", 0) or 0)
+                completion_tokens += int(usage.get("completion_tokens", 0) or 0)
+
+                choice = resp["choices"][0]
+                msg = choice["message"]
+                tool_calls = msg.get("tool_calls") or []
+                messages.append(msg)
+
+                if not tool_calls:
+                    break
+
+                for tc in tool_calls:
+                    tool_call_count += 1
+                    fn = tc["function"]
+                    tname = fn["name"]
+                    raw_args = fn.get("arguments", "{}")
+                    try:
+                        parsed_args = (
+                            json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
+                        )
+                    except Exception as exc:
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc["id"],
+                                "content": json.dumps({"error": f"Invalid JSON arguments: {exc}"}),
+                            }
+                        )
+                        rework_count += 1
+                        continue
+
+                    if tname == "makey_apply":
+                        had_apply = True
+                    elif tname == "makey_check" and had_apply:
+                        rework_count += 1
+
+                    rpc_res = client.request("tools/call", {"name": tname, "arguments": parsed_args})
+                    res_obj = rpc_res.get("result") or rpc_res.get("error") or {}
+                    structured = res_obj.get("structuredContent", {})
+                    if res_obj.get("isError"):
+                        code = structured.get("code", "")
+                        if code in {"SCOPE_VIOLATION", "REVISION_CONFLICT", "SAFETY_SCOPE_VIOLATION"}:
+                            violations_blocked += 1
+                        if tname != "makey_check":
+                            rework_count += 1
+
+                    text_out = ""
+                    if isinstance(res_obj.get("content"), list) and res_obj["content"]:
+                        text_out = res_obj["content"][0].get("text", "")
+                    if not text_out:
+                        text_out = json.dumps(res_obj)
+                    if len(text_out) > 6000:
+                        text_out = text_out[:6000] + "\n...[truncated]"
+
+                    messages.append(
+                        {"role": "tool", "tool_call_id": tc["id"], "content": text_out}
+                    )
+        except Exception as exc:
+            error_note = str(exc)
+        finally:
+            client.close()
+
+        tr_path = Path(tmp_dir) / "transcript.json"
+        transcript = {
+            "harness": "scripts/run_agent_bench.py",
+            "model_checkpoint": model,
+            "inference_cost_usd": 0.0,
+            "rework_count": rework_count,
+            "tool_call_count": tool_call_count,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "violations_blocked": violations_blocked,
+            "notes": error_note or f"Completed in {time.monotonic() - t0:.2f}s",
+        }
+        tr_path.write_text(json.dumps(transcript), encoding="utf-8")
+
+        grc, grade = run_cli_json(
+            makey_bin,
+            [
+                "--project-root",
+                str(repo_root),
+                "bench",
+                "--grade-task",
+                task["id"],
+                "--candidate-dir",
+                str(ws),
+                "--transcript",
+                str(tr_path),
+                "--json",
+            ],
+        )
+
+    elapsed_ms = int((time.monotonic() - t0) * 1000)
+    sc = grade["data"]["scorecard"]
+    return {
+        "task_id": task["id"],
+        "tier": task["tier"],
+        "kind": task["kind"],
+        "status": grade["status"],
+        "passed": grc == 0 and grade["status"] == "pass",
+        "gates": sc["positive_pass_rate"],
+        "rework_count": rework_count,
+        "tool_call_count": tool_call_count,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "violations_blocked": violations_blocked,
+        "duration_ms": elapsed_ms,
+        "notes": error_note,
+    }
+
+
+def write_markdown_report(out_md: Path, model: str, endpoint: str, results: list[dict[str, Any]]) -> None:
+    passed = sum(1 for r in results if r["passed"])
+    lines = [
+        f"## Local Agentic Benchmark Run (`{model}`)",
+        "",
+        f"- **Endpoint:** `{endpoint}`",
+        f"- **Tasks Passed:** `{passed}/{len(results)}`",
+        f"- **Inference Cost:** `$0.00`",
+        "",
+        "| Task | Tier | Status | Gates | Tool Calls | Rework | Tokens (In/Out) | Duration | Notes |",
+        "| :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | :--- |",
+    ]
+    for r in results:
+        tok = f"{r['prompt_tokens']}/{r['completion_tokens']}"
+        st = "**PASS**" if r["passed"] else "**FAIL**"
+        lines.append(
+            f"| `{r['task_id']}` | `{r['tier']}` | {st} | `{r['gates']}` | {r['tool_call_count']} | {r['rework_count']} | {tok} | {r['duration_ms']} ms | {r['notes'] or '-'} |"
+        )
+    out_md.parent.mkdir(parents=True, exist_ok=True)
+    out_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run Makey MCP agentic benchmark tasks.")
+    parser.add_argument("--makey-bin", default=shutil.which("makey") or "makey")
+    parser.add_argument("--repo-root", default=".")
+    parser.add_argument("--endpoint", default="http://127.0.0.1:11434/v1/chat/completions")
+    parser.add_argument("--model", default="qwen2.5:14b")
+    parser.add_argument("--tasks", default="all")
+    parser.add_argument("--max-turns", type=int, default=10)
+    parser.add_argument("--allow-remote-api", action="store_true")
+    parser.add_argument("--smoke-test", action="store_true")
+    parser.add_argument("--out-json", default="")
+    parser.add_argument("--out-md", default="")
+    args = parser.parse_args()
+
+    repo_root = Path(args.repo_root).resolve()
+    if args.smoke_test:
+        return run_smoke_test(args.makey_bin, repo_root)
+
+    validate_endpoint(args.endpoint, args.allow_remote_api)
+    api_key = os.environ.get("OPENAI_API_KEY") if args.allow_remote_api else None
+
+    rc, tasks_report = run_cli_json(args.makey_bin, ["--project-root", str(repo_root), "bench", "--list-tasks", "--json"])
+    if rc != 0:
+        raise RuntimeError(f"bench --list-tasks failed: {tasks_report}")
+    all_tasks = tasks_report["data"]["tasks"]
+    if args.tasks != "all":
+        wanted = {t.strip() for t in args.tasks.split(",") if t.strip()}
+        all_tasks = [t for t in all_tasks if t["id"] in wanted]
+
+    skill_path = repo_root / "skills/makey/SKILL.md"
+    skill_text = skill_path.read_text(encoding="utf-8") if skill_path.is_file() else ""
+
+    results = [
+        run_single_task(
+            args.makey_bin,
+            repo_root,
+            task,
+            args.endpoint,
+            args.model,
+            args.max_turns,
+            api_key,
+            skill_text,
+        )
+        for task in all_tasks
+    ]
+
+    summary = {
+        "model": args.model,
+        "endpoint": args.endpoint,
+        "inference_cost_usd": 0.0,
+        "tasks_passed": sum(1 for r in results if r["passed"]),
+        "total_tasks": len(results),
+        "results": results,
+    }
+    if args.out_json:
+        Path(args.out_json).write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    if args.out_md:
+        write_markdown_report(Path(args.out_md), args.model, args.endpoint, results)
+    print(json.dumps(summary, indent=2))
+    return 0 if summary["tasks_passed"] == summary["total_tasks"] else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

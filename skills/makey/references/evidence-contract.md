@@ -37,7 +37,9 @@ All CLI commands (`makey ... --json`) and stdio MCP tool calls (`makey mcp --pro
 | `BUNDLE_STALE_EXPORT` | Bundle | Sources modified since `bundle-manifest.json` |
 | `BUNDLE_BOM_MISMATCH` | Bundle | `bom.csv` missing part or MPN/Qty/Footprint disagreement |
 | `BUNDLE_CPL_MISMATCH` | Bundle | `cpl.csv` invalid coordinates/layer or missing component |
+| `SLICER_PRINTABILITY_WARNING` | Slicer | Informational printability notice from local `bambu-studio` CLI (e.g., cantilever/support warning) |
 | `RECON_UNOBSERVABLE_DIMENSION` | Photo-CAD | Missing critical dimension; refuses hallucination |
-| `RECON_REFERENCE_MESH_DEVIATION` | Photo-CAD | Imported reference mesh deviates beyond tolerance |
+| `RECON_SCALE_CALIBRATION_MISMATCH` | Photo-CAD | Declared `scale_px_per_mm` disagrees (>5%) with `fiducial_px` / `fiducial_length_mm` |
+| `RECON_REFERENCE_MESH_DEVIATION` | Photo-CAD | Imported reference mesh/STEP deviates beyond tolerance |
 | `RECON_LOW_RES_IMAGE` | Photo-CAD | Local capture photo below 640x480 minimum resolution |
 | `BOARD_VARIANT_MISMATCH` | Photo-CAD | Physical board measurement/module contradicts declared profile |

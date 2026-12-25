@@ -84,6 +84,12 @@ pub struct PartSpec {
     #[serde(default)]
     pub lcsc_part: Option<String>,
     #[serde(default)]
+    pub distributor: Option<String>,
+    #[serde(default)]
+    pub availability_status: Option<String>,
+    #[serde(default)]
+    pub availability_checked_date: Option<String>,
+    #[serde(default)]
     pub notes: String,
 }
 

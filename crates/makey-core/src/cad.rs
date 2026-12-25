@@ -648,8 +648,77 @@ pub fn format_freecad_script(project_name: &str, spec: &MechanicalSpec) -> Strin
             b.center_mm[1]
         );
     }
-    s.push_str("step_out = os.environ.get(\"MAKEY_STEP_OUT\", \"enclosure.step\")\nPart.export([body], step_out)\n");
+    s.push_str("step_out = os.environ.get(\"MAKEY_STEP_OUT\", \"enclosure.step\")\nbody.exportStep(step_out)\n");
     s
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StepBounds {
+    pub min_mm: [f64; 3],
+    pub max_mm: [f64; 3],
+    pub size_mm: [f64; 3],
+    pub point_count: usize,
+}
+
+/// Extracts bounding extents from ISO-10303-21 `.step` / `.stp` CARTESIAN_POINT entities.
+pub fn parse_step_bounds(path: &Path) -> MakeyResult<StepBounds> {
+    let meta = std::fs::metadata(path)?;
+    if meta.len() > MAX_3MF_MODEL_BYTES {
+        return Err(MakeyError::ParseError(format!(
+            "STEP file exceeds {MAX_3MF_MODEL_BYTES} byte limit"
+        )));
+    }
+    let text = std::fs::read_to_string(path)?;
+    let upper = text.to_ascii_uppercase();
+    if !upper.contains("ISO-10303-21") && !upper.contains("CARTESIAN_POINT") {
+        return Err(MakeyError::ParseError(
+            "invalid STEP file (missing ISO-10303-21 / CARTESIAN_POINT)".to_string(),
+        ));
+    }
+
+    let mut min_mm = [f64::INFINITY; 3];
+    let mut max_mm = [f64::NEG_INFINITY; 3];
+    let mut point_count = 0usize;
+
+    for stmt in text.split(';') {
+        let up = stmt.to_ascii_uppercase();
+        if let Some(cp_idx) = up.find("CARTESIAN_POINT") {
+            let tail = &stmt[cp_idx..];
+            if let Some(open) = tail.rfind('(')
+                && let Some(rel_close) = tail[open + 1..].find(')')
+            {
+                let coords: Vec<f64> = tail[open + 1..open + 1 + rel_close]
+                    .split(',')
+                    .filter_map(|t| t.trim().parse::<f64>().ok())
+                    .filter(|v| v.is_finite())
+                    .collect();
+                if coords.len() == 3 {
+                    for c in 0..3 {
+                        min_mm[c] = min_mm[c].min(coords[c]);
+                        max_mm[c] = max_mm[c].max(coords[c]);
+                    }
+                    point_count += 1;
+                }
+            }
+        }
+    }
+
+    if point_count == 0 {
+        return Err(MakeyError::ParseError(
+            "STEP file contained zero CARTESIAN_POINT coordinates".to_string(),
+        ));
+    }
+
+    Ok(StepBounds {
+        min_mm,
+        max_mm,
+        size_mm: [
+            max_mm[0] - min_mm[0],
+            max_mm[1] - min_mm[1],
+            max_mm[2] - min_mm[2],
+        ],
+        point_count,
+    })
 }
 
 /// Optional external FreeCADCmd STEP export helper.
@@ -681,7 +750,7 @@ pub fn try_export_freecad_step(
     }
 }
 
-/// Parses an ASCII or Binary STL file or 3MF archive into triangles + stats.
+/// Parses an ASCII/Binary STL, OPC 3MF, or Wavefront OBJ file into triangles + stats.
 pub fn parse_mesh_file(path: &Path) -> MakeyResult<ParsedMesh> {
     let ext = path
         .extension()
@@ -692,6 +761,7 @@ pub fn parse_mesh_file(path: &Path) -> MakeyResult<ParsedMesh> {
     let triangles = match ext.as_str() {
         "3mf" => parse_3mf_bytes(&bytes)?,
         "stl" => parse_stl_bytes(&bytes)?,
+        "obj" => parse_obj_bytes(&bytes)?,
         other => {
             return Err(MakeyError::InvalidInput(format!(
                 "unsupported mesh extension '.{other}'"
@@ -700,6 +770,94 @@ pub fn parse_mesh_file(path: &Path) -> MakeyResult<ParsedMesh> {
     };
     let stats = compute_mesh_stats(&triangles);
     Ok(ParsedMesh { triangles, stats })
+}
+
+/// Parses a Wavefront `.obj` mesh into triangles, fan-triangulating polygons.
+pub fn parse_obj_bytes(bytes: &[u8]) -> MakeyResult<Vec<Triangle>> {
+    if bytes.len() as u64 > MAX_3MF_MODEL_BYTES {
+        return Err(MakeyError::ParseError(format!(
+            "OBJ file exceeds {MAX_3MF_MODEL_BYTES} byte limit"
+        )));
+    }
+    let text = std::str::from_utf8(bytes)
+        .map_err(|e| MakeyError::ParseError(format!("invalid UTF-8 in OBJ: {e}")))?;
+    let mut verts: Vec<[f64; 3]> = Vec::new();
+    let mut tris: Vec<Triangle> = Vec::new();
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        match parts.next() {
+            Some("v") => {
+                let coords: Vec<f64> = parts
+                    .take(3)
+                    .filter_map(|t| t.parse::<f64>().ok())
+                    .filter(|v| v.is_finite())
+                    .collect();
+                if coords.len() == 3 {
+                    verts.push([coords[0], coords[1], coords[2]]);
+                }
+            }
+            Some("f") => {
+                let mut face_idx = Vec::new();
+                for tok in parts {
+                    let Some(idx_str) = tok.split('/').next() else {
+                        continue;
+                    };
+                    let Ok(raw_idx) = idx_str.parse::<isize>() else {
+                        continue;
+                    };
+                    let resolved = if raw_idx > 0 {
+                        (raw_idx - 1) as usize
+                    } else if raw_idx < 0 {
+                        let back = (-raw_idx) as usize;
+                        verts.len().checked_sub(back).ok_or_else(|| {
+                            MakeyError::ParseError("OBJ negative vertex index out of range".into())
+                        })?
+                    } else {
+                        return Err(MakeyError::ParseError(
+                            "OBJ vertex index 0 is invalid".to_string(),
+                        ));
+                    };
+                    if resolved >= verts.len() {
+                        return Err(MakeyError::ParseError(format!(
+                            "OBJ vertex index {} out of range ({})",
+                            resolved + 1,
+                            verts.len()
+                        )));
+                    }
+                    face_idx.push(resolved);
+                }
+                if face_idx.len() >= 3 {
+                    for i in 1..(face_idx.len() - 1) {
+                        if tris.len() >= MAX_MESH_TRIANGLES {
+                            return Err(MakeyError::ParseError(format!(
+                                "OBJ exceeds {MAX_MESH_TRIANGLES} triangles limit"
+                            )));
+                        }
+                        tris.push(Triangle {
+                            v: [
+                                verts[face_idx[0]],
+                                verts[face_idx[i]],
+                                verts[face_idx[i + 1]],
+                            ],
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if tris.is_empty() {
+        return Err(MakeyError::ParseError(
+            "OBJ file contained zero valid triangles".to_string(),
+        ));
+    }
+    Ok(tris)
 }
 
 pub fn parse_stl_bytes(bytes: &[u8]) -> MakeyResult<Vec<Triangle>> {
@@ -1367,5 +1525,23 @@ mod tests {
         );
         assert!(base_stats.signed_volume_mm3 > 1000.0);
         assert!(lid_stats.signed_volume_mm3 > 1000.0);
+    }
+
+    #[test]
+    fn parses_wavefront_obj_and_iso_step_bounds() {
+        let obj = "v 0 0 0\nv 10 0 0\nv 10 10 0\nv 0 10 0\nf 1/1/1 2/2/1 3/3/1 4/4/1\n";
+        let tris = parse_obj_bytes(obj.as_bytes()).unwrap();
+        assert_eq!(tris.len(), 2);
+
+        let tmp = crate::temp::ScopedTempDir::new("makey_step_test").unwrap();
+        let step_p = tmp.path().join("part.step");
+        std::fs::write(
+            &step_p,
+            "ISO-10303-21;\nDATA;\n#1=CARTESIAN_POINT('',(0.,0.,0.));\n#2=CARTESIAN_POINT('',(28.0,28.0,18.0));\nENDSEC;\nEND-ISO-10303-21;\n",
+        )
+        .unwrap();
+        let b = parse_step_bounds(&step_p).unwrap();
+        assert_eq!(b.point_count, 2);
+        assert_eq!(b.size_mm, [28.0, 28.0, 18.0]);
     }
 }

@@ -21,4 +21,4 @@ body = body.cut(Part.makeBox(WALL + 1.0, 12.00, 7.00, FreeCAD.Vector(-0.5, 22.00
 # Button: ACK_BUTTON
 body = body.cut(Part.makeCylinder(2.00, WALL + 1.0, FreeCAD.Vector(35.00, 15.00, OUTER_H - WALL - 0.5)))
 step_out = os.environ.get("MAKEY_STEP_OUT", "enclosure.step")
-Part.export([body], step_out)
+body.exportStep(step_out)

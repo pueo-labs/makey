@@ -1,14 +1,16 @@
 use crate::cad::{
     Triangle, build_3mf_bytes, emit_voxel_boundary, format_ascii_stl, parse_mesh_file,
+    parse_step_bounds, try_export_freecad_step,
 };
 use crate::catalog::{PinnedBoardSpec, load_board_catalog};
 use crate::doctor::probe_external_tools;
 use crate::error::MakeyResult;
 use crate::sandbox::ProjectSandbox;
 use crate::schema::{CheckStatus, Diagnostic, EvidenceReport, Severity, sha256_bytes, sha256_file};
-use crate::temp::{sanitize_comment_text, xml_escape};
+use crate::temp::{ScopedTempDir, sanitize_comment_text, xml_escape};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::process::Command;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CapturePackage {
@@ -41,6 +43,10 @@ pub struct PhotoView {
     pub glossy_or_featureless: bool,
     #[serde(default)]
     pub image_path: Option<String>,
+    #[serde(default)]
+    pub fiducial_px: Option<[[f64; 2]; 2]>,
+    #[serde(default)]
+    pub fiducial_length_mm: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,6 +102,7 @@ pub struct DimensionTableRow {
 #[derive(Debug, Clone, Serialize)]
 pub struct ReferenceMeshComparison {
     pub path: String,
+    pub format: String,
     pub size_mm: [f64; 3],
     pub manifold_ok: bool,
     pub diameter_delta_mm: Option<f64>,
@@ -103,8 +110,9 @@ pub struct ReferenceMeshComparison {
 }
 
 /// Validates measured photo-to-CAD captures or dev-board variant alignment
-/// inside `sandbox`, emitting parametric cylindrical CAD + tolerance coupon +
-/// overlay when valid, and refusing unobservable dimensions or blind variant swaps.
+/// inside `sandbox`, emitting parametric cylindrical CAD (`.scad`, `.py`, `.stl`,
+/// `.3mf`, and optional FreeCAD `.step`) + tolerance coupon + overlay when valid,
+/// and refusing unobservable dimensions or blind variant swaps.
 pub fn run_reconstruct(
     sandbox: &ProjectSandbox,
     capture_rel: &Path,
@@ -150,13 +158,43 @@ pub fn run_reconstruct(
         });
     }
 
+    let mut local_photo_paths = Vec::new();
     for view in &capture.views {
+        if let (Some(pts), Some(len_mm)) = (view.fiducial_px, view.fiducial_length_mm)
+            && len_mm.is_finite()
+            && len_mm > 0.0
+            && view.scale_px_per_mm.is_finite()
+            && view.scale_px_per_mm > 0.0
+        {
+            let dx = pts[1][0] - pts[0][0];
+            let dy = pts[1][1] - pts[0][1];
+            let px_dist = (dx * dx + dy * dy).sqrt();
+            let observed_scale = px_dist / len_mm;
+            let rel_err = (observed_scale - view.scale_px_per_mm).abs() / view.scale_px_per_mm;
+            if !observed_scale.is_finite() || rel_err > 0.05 {
+                report.push_diag(Diagnostic {
+                    severity: Severity::Error,
+                    code: "RECON_SCALE_CALIBRATION_MISMATCH".to_string(),
+                    design_object: view.id.clone(),
+                    message: format!(
+                        "View '{}' fiducial span ({px_dist:.1} px / {len_mm:.2} mm = {observed_scale:.2} px/mm) disagrees with declared scale {:.2} px/mm ({:.1}% delta > 5%).",
+                        view.id,
+                        view.scale_px_per_mm,
+                        rel_err * 100.0
+                    ),
+                    evidence: format!("observed={observed_scale:.3} declared={:.3}", view.scale_px_per_mm),
+                    remediation: "Re-measure fiducial endpoints on the ruler/checkerboard in the relevant plane.".to_string(),
+                });
+            }
+        }
+
         if let Some(img_rel) = &view.image_path {
             let img_path = sandbox.resolve_existing(Path::new(img_rel))?;
             let bytes = std::fs::read(&img_path)?;
             report
                 .input_hashes
                 .insert(sandbox.relative_posix(&img_path)?, sha256_bytes(&bytes));
+            local_photo_paths.push(img_path);
             match parse_image_dimensions(&bytes) {
                 Some((w, h)) if w >= 640 && h >= 480 => {}
                 Some((w, h)) => {
@@ -262,16 +300,32 @@ pub fn run_reconstruct(
         }
     }
 
-    // Parse & compare imported reference mesh when provided.
+    // Parse & compare imported reference mesh/STEP (.stl, .3mf, .obj, .step/.stp) when provided.
     let mut ref_mesh_cmp: Option<ReferenceMeshComparison> = None;
     if let Some(ref_rel) = &capture.reference_mesh_path {
         let ref_path = sandbox.resolve_existing(Path::new(ref_rel))?;
         report
             .input_hashes
             .insert(ref_rel.clone(), sha256_file(&ref_path)?);
-        let parsed_ref = parse_mesh_file(&ref_path)?;
-        let ref_d = parsed_ref.stats.size_mm[0].max(parsed_ref.stats.size_mm[1]);
-        let ref_h = parsed_ref.stats.size_mm[2];
+        let ext = ref_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let (size_mm, manifold_ok, fmt_label) = if ext == "step" || ext == "stp" {
+            let bounds = parse_step_bounds(&ref_path)?;
+            (bounds.size_mm, true, "step".to_string())
+        } else {
+            let parsed_ref = parse_mesh_file(&ref_path)?;
+            (
+                parsed_ref.stats.size_mm,
+                parsed_ref.stats.manifold_edges_ok,
+                ext,
+            )
+        };
+
+        let ref_d = size_mm[0].max(size_mm[1]);
+        let ref_h = size_mm[2];
         let d_delta = dims_map
             .get("outer_diameter_mm")
             .map(|&d| ((ref_d - d).abs() * 1000.0).round() / 1000.0);
@@ -287,10 +341,10 @@ pub fn run_reconstruct(
                 code: "RECON_REFERENCE_MESH_DEVIATION".to_string(),
                 design_object: ref_rel.clone(),
                 message: format!(
-                    "Reference mesh XY extent {ref_d:.2} mm deviates {dd:.2} mm from measured outer diameter (limit {tol:.2} mm)."
+                    "Reference {fmt_label} XY extent {ref_d:.2} mm deviates {dd:.2} mm from measured outer diameter (limit {tol:.2} mm)."
                 ),
-                evidence: format!("ref_size={:?}", parsed_ref.stats.size_mm),
-                remediation: "Re-scale reference mesh against metric ruler/caliper ground truth.".to_string(),
+                evidence: format!("ref_size={size_mm:?}"),
+                remediation: "Re-scale reference mesh/STEP against metric ruler/caliper ground truth.".to_string(),
             });
         }
         if let Some(hd) = h_delta
@@ -301,16 +355,17 @@ pub fn run_reconstruct(
                 code: "RECON_REFERENCE_MESH_DEVIATION".to_string(),
                 design_object: ref_rel.clone(),
                 message: format!(
-                    "Reference mesh Z height {ref_h:.2} mm deviates {hd:.2} mm from measured height (limit {tol:.2} mm)."
+                    "Reference {fmt_label} Z height {ref_h:.2} mm deviates {hd:.2} mm from measured height (limit {tol:.2} mm)."
                 ),
-                evidence: format!("ref_size={:?}", parsed_ref.stats.size_mm),
+                evidence: format!("ref_size={size_mm:?}"),
                 remediation: "Re-check metric reference scale and caliper Z measurement.".to_string(),
             });
         }
         ref_mesh_cmp = Some(ReferenceMeshComparison {
             path: ref_rel.clone(),
-            size_mm: parsed_ref.stats.size_mm,
-            manifold_ok: parsed_ref.stats.manifold_edges_ok,
+            format: fmt_label,
+            size_mm,
+            manifold_ok,
             diameter_delta_mm: d_delta,
             height_delta_mm: h_delta,
         });
@@ -435,7 +490,7 @@ pub fn run_reconstruct(
         .get("meshroom")
         .map(|t| t.installed)
         .unwrap_or(false);
-    let selected_route = if glossy_views > 0 || !meshroom_installed {
+    let selected_route = if glossy_views > 0 || !meshroom_installed || local_photo_paths.len() < 3 {
         "direct_parametric_dimension_cad"
     } else {
         "photogrammetry_reference_plus_parametric_cad"
@@ -464,6 +519,20 @@ pub fn run_reconstruct(
     }
 
     std::fs::create_dir_all(&out_dir)?;
+
+    if selected_route == "photogrammetry_reference_plus_parametric_cad"
+        && capture.reference_mesh_path.is_none()
+        && let Some(meshroom_bin) = report
+            .tool_versions
+            .get("meshroom")
+            .and_then(|t| t.binary_path.as_deref())
+        && let Err(msg) = try_invoke_meshroom(meshroom_bin, &local_photo_paths, &out_dir)
+    {
+        report.coverage_limits.push(format!(
+            "meshroom_batch reference pass skipped ({msg}); using calibrated parametric CAD directly."
+        ));
+    }
+
     let outer_d = dims_map.get("outer_diameter_mm").copied().unwrap_or(28.0);
     let height = dims_map.get("height_mm").copied().unwrap_or(18.0);
     let bore_d = dims_map
@@ -475,6 +544,29 @@ pub fn run_reconstruct(
     let scad_txt = format_knob_scad(&capture.object_name, outer_d, height, bore_d, bore_depth);
     let scad_path = out_dir.join("part.scad");
     std::fs::write(&scad_path, &scad_txt)?;
+
+    let py_txt =
+        format_knob_freecad_script(&capture.object_name, outer_d, height, bore_d, bore_depth);
+    let py_path = out_dir.join("part.py");
+    std::fs::write(&py_path, &py_txt)?;
+
+    let step_path = out_dir.join("part.step");
+    let has_step = match try_export_freecad_step(&py_path, &step_path, &report.tool_versions) {
+        Ok(true) => true,
+        Ok(false) => {
+            report.coverage_limits.push(
+                "FreeCADCmd not installed; parametric part.py emitted without NURBS part.step."
+                    .to_string(),
+            );
+            false
+        }
+        Err(msg) => {
+            report
+                .coverage_limits
+                .push(format!("FreeCADCmd part.step export skipped: {msg}"));
+            false
+        }
+    };
 
     let part_tris = build_cylindrical_knob_mesh(outer_d, height, bore_d, bore_depth, 32);
     let stl_txt = format_ascii_stl(&capture.object_name, &part_tris);
@@ -510,14 +602,19 @@ pub fn run_reconstruct(
     let svg_path = out_dir.join("overlay.svg");
     std::fs::write(&svg_path, &overlay_svg)?;
 
-    for p in [
+    let mut digest_files = vec![
         &scad_path,
+        &py_path,
         &stl_path,
         &p3mf_path,
         &coupon_path,
         &dim_path,
         &svg_path,
-    ] {
+    ];
+    if has_step {
+        digest_files.push(&step_path);
+    }
+    for p in digest_files {
         report
             .artifact_digests
             .insert(sandbox.relative_posix(p)?, sha256_file(p)?);
@@ -540,6 +637,8 @@ pub fn run_reconstruct(
         "reference_mesh_comparison": ref_mesh_cmp,
         "outputs": {
             "scad": sandbox.relative_posix(&scad_path)?,
+            "freecad_py": sandbox.relative_posix(&py_path)?,
+            "step": has_step.then(|| sandbox.relative_posix(&step_path).ok()).flatten(),
             "stl": sandbox.relative_posix(&stl_path)?,
             "three_mf": sandbox.relative_posix(&p3mf_path)?,
             "tolerance_coupon_stl": sandbox.relative_posix(&coupon_path)?,
@@ -552,10 +651,53 @@ pub fn run_reconstruct(
     Ok(report)
 }
 
+fn try_invoke_meshroom(
+    bin: &str,
+    photos: &[std::path::PathBuf],
+    out_dir: &Path,
+) -> Result<(), String> {
+    let tmp = ScopedTempDir::new("makey-meshroom").map_err(|e| e.to_string())?;
+    let ref_out = out_dir.join("reference_meshroom");
+    std::fs::create_dir_all(&ref_out).map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(bin);
+    cmd.arg("--input");
+    for p in photos {
+        cmd.arg(p);
+    }
+    cmd.arg("--output")
+        .arg(&ref_out)
+        .arg("--cache")
+        .arg(tmp.path());
+    let output = cmd.output().map_err(|e| e.to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "exit={} stderr={}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
 fn format_knob_scad(name: &str, outer_d: f64, height: f64, bore_d: f64, bore_depth: f64) -> String {
     let safe_name = sanitize_comment_text(name);
     format!(
         "// Parametric replacement part: {safe_name}\n// Units: mm (edit parameters directly; keep reference mesh separate)\nouter_d = {outer_d:.2};\nheight = {height:.2};\nbore_d = {bore_d:.2};\nbore_depth = {bore_depth:.2};\n\ndifference() {{\n  cylinder(d=outer_d, h=height, $fn=48);\n  translate([0, 0, -0.5])\n    cylinder(d=bore_d, h=bore_depth + 0.5, $fn=32);\n}}\n"
+    )
+}
+
+/// Generates an editable FreeCAD Python script producing a NURBS B-rep STEP solid.
+pub fn format_knob_freecad_script(
+    name: &str,
+    outer_d: f64,
+    height: f64,
+    bore_d: f64,
+    bore_depth: f64,
+) -> String {
+    let safe_name = sanitize_comment_text(name);
+    format!(
+        "\"\"\"FreeCAD parametric replacement part script for {safe_name}.\"\"\"\nimport os\nimport FreeCAD\nimport Part\n\nOUTER_D = {outer_d:.2}\nHEIGHT = {height:.2}\nBORE_D = {bore_d:.2}\nBORE_DEPTH = {bore_depth:.2}\n\nouter = Part.makeCylinder(OUTER_D * 0.5, HEIGHT)\nbore = Part.makeCylinder(BORE_D * 0.5, BORE_DEPTH + 0.5, FreeCAD.Vector(0, 0, -0.5))\nbody = outer.cut(bore)\nstep_out = os.environ.get(\"MAKEY_STEP_OUT\", \"part.step\")\nbody.exportStep(step_out)\n"
     )
 }
 
@@ -595,32 +737,27 @@ pub fn build_cylindrical_knob_mesh(
 
     for i in 0..n {
         let j = (i + 1) % n;
-        // Top disk (+Z outward)
         tris.push(Triangle {
             v: [top_center, outer_top[i], outer_top[j]],
         });
-        // Outer cylindrical wall (+R outward)
         tris.push(Triangle {
             v: [outer_bot[i], outer_bot[j], outer_top[j]],
         });
         tris.push(Triangle {
             v: [outer_bot[i], outer_top[j], outer_top[i]],
         });
-        // Bottom annular ring (-Z outward)
         tris.push(Triangle {
             v: [outer_bot[j], outer_bot[i], bore_bot[i]],
         });
         tris.push(Triangle {
             v: [outer_bot[j], bore_bot[i], bore_bot[j]],
         });
-        // Bore inner cylindrical wall (-R inward into bore cavity)
         tris.push(Triangle {
             v: [bore_bot[i], bore_ceil[i], bore_ceil[j]],
         });
         tris.push(Triangle {
             v: [bore_bot[i], bore_ceil[j], bore_bot[j]],
         });
-        // Bore ceiling (-Z downward into bore cavity)
         tris.push(Triangle {
             v: [ceil_center, bore_ceil[j], bore_ceil[i]],
         });

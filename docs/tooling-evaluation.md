@@ -1,6 +1,6 @@
 # Tooling Evaluation & Stack Selection (Issue #3, M0)
 
-Status date: `2026-12-24`
+Status date: `2026-12-25`
 
 This document evaluates existing EDA, mechanical CAD, and slicer tooling against Makey's core constraints in [README.md](../README.md), [ROADMAP.md](../ROADMAP.md), and [architecture.md](architecture.md):
 
@@ -9,7 +9,7 @@ This document evaluates existing EDA, mechanical CAD, and slicer tooling against
 - Independent verification (separate authoritative checks rather than LLM self-attestation)
 - Clear license and redistribution boundaries (especially GPL/AGPL external binaries)
 
-> **Verification Epistemology:** Upstream specifications documented below reflect vendor/repository documentation inspected during evaluation; locally executed verification is distinguished explicitly from documented capabilities. On this evaluation workstation (`Windows X64`), `rustc 1.99.1`, `cargo 1.99.1`, `python 3.15.0`, `uv 0.14.0`, and `node v26.12.1` are installed, whereas `kicad-cli`, `FreeCADCmd`, `openscad`, and `bambu-studio` are **not** installed locally. Makey's offline verifiers and external-tool detection (`makey doctor`) are built to operate honestly under both configurations.
+> **Verification Epistemology:** Upstream specifications documented below reflect vendor/repository documentation inspected during evaluation; locally executed verification is distinguished explicitly from documented capabilities. On the Windows evaluation workstation, `rustc`, `cargo`, `python`, and `bambu-studio.exe` (`C:\Program Files\Bambu Studio\bambu-studio.exe`) are installed and `bambu-studio` CLI slicing was verified live via `makey preview --json`, whereas `kicad-cli`, `FreeCADCmd`, `openscad`, and `meshroom_batch` are absent locally. In public GitHub Actions CI ([ci.yml](../.github/workflows/ci.yml), `ubuntu-latest`), both `openscad` and `freecad` (`freecadcmd`) are installed and executed live in the `external-cad-tools` job. Makey's offline verifiers and `makey doctor` operate consistently across both partial and full-tool hosts.
 
 ---
 
@@ -36,8 +36,8 @@ Building another schematic editor, auto-router, or KiCad S-expression fork would
 
 | Tool / Project | Language & Paradigm | License & Redistribution Impact | OS / Arch & Offline Operation | Editable Round-Trip Fidelity | Failure Recovery & Diagnostics | Artifact Quality | Verification Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **FreeCAD (`FreeCADCmd`)** | C++ / Python B-rep CAD (`OpenCASCADE`) | **LGPL-2.0+** (commercial-friendly; script/invoke as external tool) | Windows/macOS/Linux; 100% offline headless CLI | `.FCStd` native parametric tree + reproducible `.py` build scripts (warning: topological naming sensitivity if hand-edited carelessly) | Python tracebacks + `Shape.isValid()` / `isClosed()` geometry checks | True NURBS **STEP**, STL, 3MF | Upstream docs verified; **not installed** on evaluation host |
-| **OpenSCAD** | Declarative CSG `.scad` language | **GPL-2.0** (invoke strictly as external binary; do not link) | Lightweight CLI on all desktop OSes; 100% offline | Human-readable parametric `.scad` source with clean variables | Fast CLI parse/CSG errors | Watertight STL / 3MF; **no native STEP export** | Upstream docs verified; **not installed** on evaluation host |
+| **FreeCAD (`FreeCADCmd`)** | C++ / Python B-rep CAD (`OpenCASCADE`) | **LGPL-2.0+** (commercial-friendly; script/invoke as external tool) | Windows/macOS/Linux; 100% offline headless CLI | `.FCStd` native parametric tree + reproducible `.py` build scripts (warning: topological naming sensitivity if hand-edited carelessly) | Python tracebacks + `Shape.isValid()` / `isClosed()` geometry checks | True NURBS **STEP**, STL, 3MF | Executed live in `ubuntu-latest` CI `external-cad-tools` job (`enclosure.step` in ZIP + reconstructed `part.step`) |
+| **OpenSCAD** | Declarative CSG `.scad` language | **GPL-2.0** (invoke strictly as external binary; do not link) | Lightweight CLI on all desktop OSes; 100% offline | Human-readable parametric `.scad` source with clean variables | Fast CLI parse/CSG errors | Watertight STL / 3MF; **no native STEP export** | Executed live in `ubuntu-latest` CI `external-cad-tools` job across Tier 1, Tier 2, and reconstructed `.scad` files |
 | **build123d** | Pure-Python B-rep DSL (`OCP` / OpenCASCADE) | **Apache-2.0** | Python environment (`pip`/`uv`); 100% offline | Parametric Python script (`part.py`); editable in code, not a GUI feature tree | Python exceptions + B-rep checks | True **STEP**, STL, 3MF | Upstream docs verified; **not installed** on evaluation host |
 | **Makey Built-in Parametric Mesh + Dual-Source Generator** | Rust deterministic generator + STL/3MF parser | **Repo-native** | Zero external deps; sub-millisecond on Win/Linux/macOS | Generates synced `.scad` + FreeCAD `.py` alongside verified watertight `.stl` and `.3mf` | Verifies positive signed volume, closed manifold edges, board cavity fit, port clearance, mounting bosses, RF antenna keepout | Watertight ASCII STL + OPC 3MF directly inspectable in Bambu Studio / PrusaSlicer / FreeCAD | **Locally implemented & verified** in Wave 2 |
 
@@ -50,7 +50,7 @@ No single external CAD package fits every user: makers often inspect `.scad` for
 
 | Tool | Role | License | Headless CLI & Offline Behavior | Licensing & Operational Boundary |
 | :--- | :--- | :--- | :--- | :--- |
-| **Bambu Studio** | Local 3MF slicing preview & print-time/filament estimation | **AGPL-3.0** | `--load-settings`, `--load-filaments`, `--slice 1`, `--outputdir`, `--export-3mf` run offline without cloud login | Strict **AGPL-3.0 external process boundary**: never bundle or modify as a hosted network service; user installs locally; Makey falls back to deterministic mesh-volume/layer estimation with explicit `coverage_limits` when absent |
+| **Bambu Studio** | Local 3MF slicing preview & print-time/filament estimation | **AGPL-3.0** | `--load-settings`, `--load-filaments`, `--arrange 1`, `--slice 0`, `--outputdir`, `--export-3mf` run offline without cloud login (verified live on Windows with `result.json` + `Metadata/slice_info.config`) | Strict **AGPL-3.0 external process boundary**: never bundle or modify as a hosted network service; user installs locally; Makey falls back to deterministic mesh-volume/layer estimation with explicit `coverage_limits` when absent |
 | **AliceVision / Meshroom** | Multi-view photogrammetry reference reconstruction | **MPL-2.0** | `meshroom_batch` runs locally on capable GPU/CPU | Optional external reference mesh producer only; Makey **never** treats raw photogrammetry meshes as manufacturing CAD without metric scale calibration, caliper verification, and explicit uncertainty tracking |
 
 ---
