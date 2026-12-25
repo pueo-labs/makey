@@ -18,7 +18,7 @@ Use this skill whenever designing, reviewing, reconstructing, verifying, or pack
 
 ## Standard Workflow
 
-1. **Probe local environment:** `makey doctor --json` (or `makey_doctor`)
+1. **Probe local environment & board catalog:** `makey doctor --json` (or `makey_doctor`) and `makey catalog --json` (or `makey_catalog`)
 2. **Inspect & compare alternatives:** `makey inspect --json` and `makey plan --json`
 3. **Iterate safely:**
    - Preview edit: `makey diff --patch-json '<json>' --json`

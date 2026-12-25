@@ -26,9 +26,18 @@ All CLI commands (`makey ... --json`) and stdio MCP tool calls (`makey mcp --pro
 | `EDA_RATING_VIOLATION` | EDA | Component voltage rating below supply voltage |
 | `EDA_POWER_BUDGET_EXCEEDED` | EDA | Summed current exceeds supply budget |
 | `EDA_ANTENNA_KEEPOUT_COPPER` | EDA | Copper trace enters RF antenna keepout zone |
-| `CAD_PORT_OBSTRUCTED` | CAD | Enclosure wall blocks or under-sizes port opening |
+| `EDA_INVALID_NUMERIC_BOUND` | EDA | Non-finite, negative, or zero electrical/BOM values |
+| `EDA_SCH_MISSING_NET_LABEL` | EDA | Declared `net_intent` missing from schematic net labels |
+| `BOARD_CAPABILITY_MISMATCH` | Board | Firmware USB interface incompatible with board hardware (e.g., USB-MIDI on ESP32-C6) |
+| `CAD_PORT_OBSTRUCTED` | CAD | Enclosure wall blocks or under-sizes port opening (all 5 faces ray-cast) |
+| `CAD_BUTTON_OBSTRUCTED` | CAD | Enclosure top wall mesh blocks button opening |
+| `CAD_INVALID_DIMENSION` | CAD | Non-finite, negative, or zero mechanical dimensions |
 | `CAD_NON_MANIFOLD_OR_EMPTY` | CAD | Mesh fails closed 2-manifold or positive-volume check |
 | `CAD_ANTENNA_KEEPOUT_VIOLATION` | CAD | Enclosure wall clearance below RF keepout limit |
 | `BUNDLE_STALE_EXPORT` | Bundle | Sources modified since `bundle-manifest.json` |
+| `BUNDLE_BOM_MISMATCH` | Bundle | `bom.csv` missing part or MPN/Qty/Footprint disagreement |
+| `BUNDLE_CPL_MISMATCH` | Bundle | `cpl.csv` invalid coordinates/layer or missing component |
 | `RECON_UNOBSERVABLE_DIMENSION` | Photo-CAD | Missing critical dimension; refuses hallucination |
+| `RECON_REFERENCE_MESH_DEVIATION` | Photo-CAD | Imported reference mesh deviates beyond tolerance |
+| `RECON_LOW_RES_IMAGE` | Photo-CAD | Local capture photo below 640x480 minimum resolution |
 | `BOARD_VARIANT_MISMATCH` | Photo-CAD | Physical board measurement/module contradicts declared profile |

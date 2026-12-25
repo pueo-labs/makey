@@ -6,7 +6,7 @@ All physical prototypes remain `$0` software/offline fixtures unless physical br
 
 ### 1. Fleet Lantern (Tier 1 — Issue #2)
 - [baseline-no-pcb](../fixtures/fleet-lantern/baseline-no-pcb/): Off-the-shelf `ESP32-C6-DevKitC-1 v1.2` + onboard GPIO8 RGB LED + watertight diffuser enclosure + synthetic aggregate status firmware (`idle`, `busy`, `done`, `needs_attention`). Verified passing `plan`, `check`, `estimate`, and `preview`.
-- [custom-carrier](../fixtures/fleet-lantern/custom-carrier/): Custom carrier PCB (`U1`, `WS2812B` `D1`, `R1`, `C1`, `SW1`) with native `.kicad_sch`, `.kicad_pcb`, RS-274X Gerbers, Excellon drill, BOM/CPL CSVs, `.scad`/`.py`/`.stl`/`.3mf`, and deterministic ZIP bundle (`sha256: ecf6527325a456d1494f2b37416a6c5fe6fd4e5b1498eff6e1e7f09154d84438`).
+- [custom-carrier](../fixtures/fleet-lantern/custom-carrier/): Custom carrier PCB (`U1`, `WS2812B` `D1`, `R1`, `C1`, `SW1`) with footprint-local `.kicad_pcb`, `.kicad_sch`, RS-274X Gerbers, Excellon drill, BOM/CPL CSVs, synced `.scad`/`.py`/`.stl`/`.3mf`, vendor JLCPCB/PCBWay profiles, and deterministic ZIP bundle (`sha256: 238ffeb9d83ddd7363bb24520b48907533a06440aabe8b2b1cfd64e74c2bace2`).
 - Negative controls under [fixtures/fleet-lantern/negatives/](../fixtures/fleet-lantern/negatives/): `open-connection` (`EDA_OPEN_CONNECTION`), `footprint-mismatch` (`EDA_FOOTPRINT_MISMATCH`), `obstructed-port` (`CAD_PORT_OBSTRUCTED`), and `stale-export` (`BUNDLE_STALE_EXPORT`).
 
 ### 2. Measured Photo-to-CAD & Board Variant Guard (Issue #1)

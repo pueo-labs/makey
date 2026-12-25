@@ -24,7 +24,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           persist-credentials: false
 
@@ -59,6 +59,8 @@ jobs:
           test -x "$BIN"
 
           "$BIN" doctor --json
+          "$BIN" catalog --json
+          "$BIN" bench --list-tasks --json
 
           for proj in \
             fixtures/fleet-lantern/baseline-no-pcb \
