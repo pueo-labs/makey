@@ -1,14 +1,15 @@
 use crate::bundle::run_export;
 use crate::check::run_check;
 use crate::doctor::probe_external_tools;
-use crate::error::MakeyResult;
+use crate::error::{MakeyError, MakeyResult};
 use crate::estimate::run_estimate;
 use crate::plan::run_plan;
 use crate::reconstruct::run_reconstruct;
 use crate::sandbox::ProjectSandbox;
 use crate::schema::{CheckStatus, Diagnostic, EvidenceReport, Severity};
 use crate::slicer::run_preview;
-use serde::Serialize;
+use crate::temp::ScopedTempDir;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::Instant;
 
@@ -30,6 +31,8 @@ pub struct BenchmarkScorecard {
     pub model_checkpoint: String,
     pub inference_cost_usd: f64,
     pub rework_count: u32,
+    pub tool_call_count: u32,
+    pub violations_blocked: u32,
     pub total_gates: usize,
     pub passed_gates: usize,
     pub positive_pass_rate: String,
@@ -37,6 +40,234 @@ pub struct BenchmarkScorecard {
     pub total_duration_ms: u128,
     pub gates: Vec<GateResult>,
     pub unknowns: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BenchmarkTaskSpec {
+    pub id: String,
+    pub tier: String,
+    pub kind: String,
+    pub prompt: String,
+    pub starter_fixture: String,
+    pub expected_initial_defect: Option<String>,
+    pub acceptance_command: String,
+    pub allowed_mcp_tools: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentRunTranscript {
+    pub harness: String,
+    pub model_checkpoint: String,
+    #[serde(default)]
+    pub inference_cost_usd: f64,
+    #[serde(default)]
+    pub rework_count: u32,
+    #[serde(default)]
+    pub tool_call_count: u32,
+    #[serde(default)]
+    pub prompt_tokens: u64,
+    #[serde(default)]
+    pub completion_tokens: u64,
+    #[serde(default)]
+    pub violations_blocked: u32,
+    #[serde(default)]
+    pub notes: String,
+}
+
+/// Returns the frozen two-tier interactive benchmark task definitions for
+/// comparative evaluation of local (e.g., Qwen-family) and authorized frontier
+/// harnesses over `makey mcp` or CLI.
+pub fn frozen_benchmark_tasks() -> Vec<BenchmarkTaskSpec> {
+    let std_tools = vec![
+        "makey_doctor",
+        "makey_inspect",
+        "makey_plan",
+        "makey_diff",
+        "makey_apply",
+        "makey_undo",
+        "makey_check",
+        "makey_sync_cad",
+        "makey_export",
+        "makey_estimate",
+        "makey_preview",
+        "makey_catalog",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect::<Vec<_>>();
+
+    vec![
+        BenchmarkTaskSpec {
+            id: "tier1-repair-open-connection".to_string(),
+            tier: "tier1_lantern".to_string(),
+            kind: "repair".to_string(),
+            prompt: "Diagnose and repair the injected open copper net defect in this Fleet Lantern workspace using bounded Makey tools, then pass makey check and makey export.".to_string(),
+            starter_fixture: "fixtures/fleet-lantern/negatives/open-connection".to_string(),
+            expected_initial_defect: Some("EDA_OPEN_CONNECTION".to_string()),
+            acceptance_command: "makey check && makey export".to_string(),
+            allowed_mcp_tools: std_tools.clone(),
+        },
+        BenchmarkTaskSpec {
+            id: "tier1-repair-obstructed-port".to_string(),
+            tier: "tier1_lantern".to_string(),
+            kind: "repair".to_string(),
+            prompt: "Align the obstructed USB-C enclosure cutout and regenerate synchronized CAD meshes so makey check and makey export pass.".to_string(),
+            starter_fixture: "fixtures/fleet-lantern/negatives/obstructed-port".to_string(),
+            expected_initial_defect: Some("CAD_PORT_OBSTRUCTED".to_string()),
+            acceptance_command: "makey check && makey export".to_string(),
+            allowed_mcp_tools: std_tools.clone(),
+        },
+        BenchmarkTaskSpec {
+            id: "tier2-repair-voltage-rating".to_string(),
+            tier: "tier2_desk_console".to_string(),
+            kind: "repair".to_string(),
+            prompt: "Diagnose the Tier 2 Modular Desk Console rating failure via makey_check, patch the under-rated capacitor via makey_diff/makey_apply, and produce a passing deterministic export bundle.".to_string(),
+            starter_fixture: "fixtures/benchmarks/tier2-negatives/voltage-rating-violation".to_string(),
+            expected_initial_defect: Some("EDA_RATING_VIOLATION".to_string()),
+            acceptance_command: "makey check && makey export".to_string(),
+            allowed_mcp_tools: std_tools.clone(),
+        },
+        BenchmarkTaskSpec {
+            id: "tier2-synthesize-desk-console".to_string(),
+            tier: "tier2_desk_console".to_string(),
+            kind: "synthesize".to_string(),
+            prompt: "Start from an initialized Tier 2 Desk Console scaffold, verify board profile capabilities (ESP32-S3 USB-OTG MIDI), sync enclosure CAD, and pass plan/check/estimate/preview/export.".to_string(),
+            starter_fixture: "fixtures/benchmarks/tier2-desk-console".to_string(),
+            expected_initial_defect: None,
+            acceptance_command: "makey plan && makey check && makey estimate --quantity 5 && makey preview && makey export".to_string(),
+            allowed_mcp_tools: std_tools,
+        },
+    ]
+}
+
+/// Lists all frozen interactive benchmark task specifications as an `EvidenceReport`.
+pub fn list_benchmark_tasks_report(sandbox: &ProjectSandbox) -> EvidenceReport {
+    let tasks = frozen_benchmark_tasks();
+    let mut report = EvidenceReport::new("bench-tasks", sandbox.root_display(), 0);
+    report.tool_versions = probe_external_tools();
+    report.data = serde_json::json!({
+        "task_count": tasks.len(),
+        "tasks": tasks,
+    });
+    report
+}
+
+/// Independently grades a candidate workspace produced by an interactive local or
+/// frontier agent against frozen Tier 1/Tier 2 acceptance gates.
+pub fn grade_agent_workspace(
+    _repo_sandbox: &ProjectSandbox,
+    task_id: &str,
+    candidate_dir: &Path,
+    transcript: Option<&AgentRunTranscript>,
+) -> MakeyResult<EvidenceReport> {
+    let tasks = frozen_benchmark_tasks();
+    let task = tasks
+        .iter()
+        .find(|t| t.id == task_id)
+        .ok_or_else(|| MakeyError::InvalidInput(format!("unknown benchmark task '{task_id}'")))?;
+
+    let t0 = Instant::now();
+    let cand_sb = ProjectSandbox::new(candidate_dir)?;
+    let plan = run_plan(&cand_sb)?;
+    let chk = run_check(&cand_sb)?;
+    let est = run_estimate(&cand_sb, 5)?;
+    let prv = run_preview(&cand_sb, "Bambu Lab A1 mini", "Bambu PLA Matte", 0.20)?;
+    let tmp = ScopedTempDir::new("makey-grade-export")?;
+    let export_sb_dir = tmp.path().join("ws");
+    copy_dir(cand_sb.root(), &export_sb_dir)?;
+    let exp = run_export(&ProjectSandbox::new(&export_sb_dir)?, Path::new("bundle"))?;
+
+    let gates = vec![
+        GateResult {
+            id: format!("{task_id}:plan"),
+            tier: task.tier.clone(),
+            kind: task.kind.clone(),
+            passed: plan.status.is_ok(),
+            expected: "Pass".to_string(),
+            observed: format!("{:?}", plan.status),
+            duration_ms: 0,
+        },
+        GateResult {
+            id: format!("{task_id}:check"),
+            tier: task.tier.clone(),
+            kind: task.kind.clone(),
+            passed: chk.status == CheckStatus::Pass,
+            expected: "Pass".to_string(),
+            observed: format!("{:?}", chk.status),
+            duration_ms: 0,
+        },
+        GateResult {
+            id: format!("{task_id}:estimate_preview"),
+            tier: task.tier.clone(),
+            kind: task.kind.clone(),
+            passed: est.status.is_ok() && prv.status.is_ok(),
+            expected: "Pass".to_string(),
+            observed: format!("{:?}/{:?}", est.status, prv.status),
+            duration_ms: 0,
+        },
+        GateResult {
+            id: format!("{task_id}:export"),
+            tier: task.tier.clone(),
+            kind: task.kind.clone(),
+            passed: exp.status == CheckStatus::Pass,
+            expected: "Pass".to_string(),
+            observed: format!("{:?}", exp.status),
+            duration_ms: 0,
+        },
+    ];
+
+    let passed_gates = gates.iter().filter(|g| g.passed).count();
+    let total_gates = gates.len();
+    let scorecard = BenchmarkScorecard {
+        schema_version: "1.0.0".to_string(),
+        harness: transcript
+            .map(|t| t.harness.clone())
+            .unwrap_or_else(|| "external-agent-workspace".to_string()),
+        model_checkpoint: transcript
+            .map(|t| t.model_checkpoint.clone())
+            .unwrap_or_else(|| "unspecified".to_string()),
+        inference_cost_usd: transcript.map(|t| t.inference_cost_usd).unwrap_or(0.0),
+        rework_count: transcript.map(|t| t.rework_count).unwrap_or(0),
+        tool_call_count: transcript.map(|t| t.tool_call_count).unwrap_or(0),
+        violations_blocked: transcript.map(|t| t.violations_blocked).unwrap_or(0),
+        total_gates,
+        passed_gates,
+        positive_pass_rate: format!("{passed_gates}/{total_gates}"),
+        defect_catch_rate: "n/a".to_string(),
+        total_duration_ms: t0.elapsed().as_millis(),
+        gates,
+        unknowns: vec![
+            "External GUI tool fidelity (kicad-cli DRC, FreeCAD STEP, Bambu Studio G-code) depends on host binaries."
+                .to_string(),
+        ],
+    };
+
+    let mut report =
+        EvidenceReport::new("bench-grade", cand_sb.root_display(), chk.project_revision);
+    report.tool_versions = probe_external_tools();
+    if passed_gates != total_gates {
+        report.push_diag(Diagnostic {
+            severity: Severity::Error,
+            code: "BENCH_GATE_FAILURE".to_string(),
+            design_object: task_id.to_string(),
+            message: format!(
+                "Candidate workspace failed {} of {} grading gates for '{task_id}'.",
+                total_gates - passed_gates,
+                total_gates
+            ),
+            evidence: format!("{passed_gates}/{total_gates} passed"),
+            remediation: "Inspect candidate check/export diagnostics and resolve defects."
+                .to_string(),
+        });
+    }
+    report.data = serde_json::json!({
+        "task": task,
+        "transcript": transcript,
+        "scorecard": scorecard,
+        "zip_sha256": exp.data.get("zip_sha256").cloned().unwrap_or(serde_json::Value::Null),
+    });
+    report.recompute_status();
+    Ok(report)
 }
 
 /// Runs the frozen two-tier offline benchmark suite (`Tier 1: fleet-lantern`,
@@ -50,12 +281,9 @@ pub fn run_benchmark_suite(
 ) -> MakeyResult<EvidenceReport> {
     let start_all = Instant::now();
     let mut gates = Vec::new();
-    let temp_root =
-        std::env::temp_dir().join(format!("makey_bench_scratch_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&temp_root);
-    std::fs::create_dir_all(&temp_root)?;
+    let scratch = ScopedTempDir::new("makey-bench-scratch")?;
+    let temp_root = scratch.path();
 
-    // Tier 1 positive checks + export + estimate + preview
     for rel in [
         "fixtures/fleet-lantern/baseline-no-pcb",
         "fixtures/fleet-lantern/custom-carrier",
@@ -82,7 +310,6 @@ pub fn run_benchmark_suite(
         });
     }
 
-    // Tier 1 export reproducibility check
     {
         let t0 = Instant::now();
         let src = sandbox.resolve_existing(Path::new("fixtures/fleet-lantern/custom-carrier"))?;
@@ -106,7 +333,6 @@ pub fn run_benchmark_suite(
         });
     }
 
-    // Tier 2 positive check + export
     {
         let t0 = Instant::now();
         let rel = "fixtures/benchmarks/tier2-desk-console";
@@ -135,7 +361,6 @@ pub fn run_benchmark_suite(
         });
     }
 
-    // Injected EDA/CAD/Bundle negative controls across Tier 1 & Tier 2
     let neg_cases = [
         (
             "fixtures/fleet-lantern/negatives/open-connection",
@@ -191,7 +416,6 @@ pub fn run_benchmark_suite(
         });
     }
 
-    // Photo-to-CAD & variant guard benchmark gates
     let recon_cases = [
         (
             "fixtures/reconstruct/desk-knob-valid",
@@ -236,8 +460,6 @@ pub fn run_benchmark_suite(
         });
     }
 
-    let _ = std::fs::remove_dir_all(&temp_root);
-
     let pos_total = gates.iter().filter(|g| g.kind == "positive").count();
     let pos_pass = gates
         .iter()
@@ -257,6 +479,8 @@ pub fn run_benchmark_suite(
         model_checkpoint: model_checkpoint.to_string(),
         inference_cost_usd: 0.0,
         rework_count: 0,
+        tool_call_count: 0,
+        violations_blocked: 0,
         total_gates,
         passed_gates,
         positive_pass_rate: format!("{pos_pass}/{pos_total}"),

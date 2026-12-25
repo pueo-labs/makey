@@ -4,10 +4,10 @@
   "source_revision": 1,
   "source_hashes": {
     "cad/enclosure.3mf": "29dbacee2efaa396778d1c9646a3bb2cee5430cfa70bce8c545cbc649cd4ee82",
-    "cad/enclosure.py": "04e3b84a9aeddcb42a247a2d39eb59b332d60cb1124c48e4fb1e2547d5f03ef3",
-    "cad/enclosure.scad": "c9de7b22a6d271d49cb0e072fa3b2743083c474b6247e1037a0fb0d0468aa31d",
+    "cad/enclosure.py": "86c881c8991f01f76d8d0224f85a4c642c0970b2a33b33034197f0202ff94df4",
+    "cad/enclosure.scad": "857ce136c9a76121f7a99ab22199c9dcc9f6583d942f63e669568cc1897c6d8a",
     "cad/enclosure.stl": "694977df48bf5ce8cbc09bfb9034b6b77b511ff61ce476ffefdf4862f2be1a6f",
-    "eda/fleet_lantern.kicad_pcb": "7bb845b1dc0fab4b4e384875add340b2f0d230d58fa169dee086b93e7084e711",
+    "eda/fleet_lantern.kicad_pcb": "0daf95000c99679e6ab4526d45dc3ebb0a3250499bf5891f446837528692177f",
     "eda/fleet_lantern.kicad_sch": "73020b9e4665daa6712ffe126725c98696020ed87216e4fa3e7e0fbc80dcee89",
     "fab/bom.csv": "dfbcfe5687fdeaa517f5666b65db878bc241d0ae2ae58a999bab94677f5f28c7",
     "fab/cpl.csv": "61c658664be91317065b2f205895002d033191535bac145516d1cf3ebe88cde9",
@@ -19,10 +19,10 @@
     "makey.project.json": "eba58c78e83bc6ca8884583eca7ab8accd858cefebe44a06a1025e4f8b0bd582"
   },
   "bundle_files": {
-    "evidence/check-report.json": "39ef2cd2cfd248b5369bfcd4253e8817db07634cd39ae3e8889ff1280f4f581e",
+    "evidence/check-report.json": "2ad9775bb62924c5bae1cbab193dcb941126494146aaf54585e9199a9c2baf83",
     "fab/enclosure/enclosure.3mf": "29dbacee2efaa396778d1c9646a3bb2cee5430cfa70bce8c545cbc649cd4ee82",
-    "fab/enclosure/enclosure.py": "04e3b84a9aeddcb42a247a2d39eb59b332d60cb1124c48e4fb1e2547d5f03ef3",
-    "fab/enclosure/enclosure.scad": "c9de7b22a6d271d49cb0e072fa3b2743083c474b6247e1037a0fb0d0468aa31d",
+    "fab/enclosure/enclosure.py": "86c881c8991f01f76d8d0224f85a4c642c0970b2a33b33034197f0202ff94df4",
+    "fab/enclosure/enclosure.scad": "857ce136c9a76121f7a99ab22199c9dcc9f6583d942f63e669568cc1897c6d8a",
     "fab/enclosure/enclosure.stl": "694977df48bf5ce8cbc09bfb9034b6b77b511ff61ce476ffefdf4862f2be1a6f",
     "fab/pcb/bom.csv": "dfbcfe5687fdeaa517f5666b65db878bc241d0ae2ae58a999bab94677f5f28c7",
     "fab/pcb/cpl.csv": "61c658664be91317065b2f205895002d033191535bac145516d1cf3ebe88cde9",
@@ -30,9 +30,13 @@
     "fab/pcb/gerbers/Edge_Cuts.gm1": "aca1d5513e166faf20c538837b33200a50761cccf26be7e89049470db3090bc8",
     "fab/pcb/gerbers/F_Cu.gtl": "98d83c4ca43b9527947c8910df6bf7a478798779b15e00e5b3744e0a01a85907",
     "fab/pcb/gerbers/drill.drl": "9481a02267e200fd5b57f8bca5ce319ba2af43b5d540449626eac4054d5b727d",
+    "fab/vendors/jlcpcb/bom.csv": "f38dd5fd024fffa1d42e697ab308f00c76bc4cfcfdddbb2fae34aa763e7f34a8",
+    "fab/vendors/jlcpcb/cpl.csv": "2ad050e25f9ef23b37cde26111506d0bc91846321dab03bb563341330a127ed3",
+    "fab/vendors/pcbway/bom.csv": "75fba9da8350d120b919ca17d20d85cae996ab8e0958dc259302c9a329df6078",
+    "fab/vendors/pcbway/cpl.csv": "1788cb89848f3ab400bcd24c39d63f24c83323b535da3a16860b5a5c6bfaa632",
     "firmware/main.c": "1292484986d70f93ef750e44508051815a8679235eebd9e7cd3e2821f5a49146",
     "makey.project.json": "eba58c78e83bc6ca8884583eca7ab8accd858cefebe44a06a1025e4f8b0bd582",
-    "source/eda/fleet_lantern.kicad_pcb": "7bb845b1dc0fab4b4e384875add340b2f0d230d58fa169dee086b93e7084e711",
+    "source/eda/fleet_lantern.kicad_pcb": "0daf95000c99679e6ab4526d45dc3ebb0a3250499bf5891f446837528692177f",
     "source/eda/fleet_lantern.kicad_sch": "73020b9e4665daa6712ffe126725c98696020ed87216e4fa3e7e0fbc80dcee89"
   }
 }

@@ -25,7 +25,12 @@ pub struct VendorQuoteOption {
 /// Estimates dated landed fabrication and BOM costs strictly offline with no
 /// partner API dependency, account requirement, or order action.
 pub fn run_estimate(sandbox: &ProjectSandbox, quantity: u32) -> MakeyResult<EvidenceReport> {
-    let qty = quantity.max(1);
+    if quantity == 0 || quantity > 100_000 {
+        return Err(crate::error::MakeyError::InvalidInput(format!(
+            "quantity {quantity} must be between 1 and 100000"
+        )));
+    }
+    let qty = quantity;
     let (manifest_path, manifest) = load_manifest(sandbox)?;
     let mut report = EvidenceReport::new("estimate", sandbox.root_display(), manifest.revision);
     report

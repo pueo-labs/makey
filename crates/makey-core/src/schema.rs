@@ -82,6 +82,8 @@ pub struct PartSpec {
     pub min_order_qty: u32,
     pub unit_cost_usd: f64,
     #[serde(default)]
+    pub lcsc_part: Option<String>,
+    #[serde(default)]
     pub notes: String,
 }
 

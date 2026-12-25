@@ -1,3 +1,4 @@
+use crate::cad::try_export_freecad_step;
 use crate::check::run_check_without_staleness;
 use crate::doctor::probe_external_tools;
 use crate::error::{MakeyError, MakeyResult};
@@ -7,8 +8,9 @@ use crate::schema::{
     Diagnostic, EvidenceReport, MANIFEST_FILENAME, ProjectManifest, Severity, sha256_bytes,
     sha256_file,
 };
+use crate::temp::{ScopedTempDir, validate_safe_identifier};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::Path;
 use zip::write::SimpleFileOptions;
@@ -21,6 +23,15 @@ pub struct BundleManifest {
     pub source_revision: u64,
     pub source_hashes: BTreeMap<String, String>,
     pub bundle_files: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone)]
+struct CplRow {
+    ref_des: String,
+    pos_x: f64,
+    pos_y: f64,
+    rot: f64,
+    side: String,
 }
 
 /// Collects SHA-256 digests of every canonical input file in `manifest`.
@@ -56,8 +67,9 @@ pub fn collect_source_hashes(
             .collect();
         entries.sort();
         for p in entries {
-            let rel = sandbox.relative_posix(&p)?;
-            hashes.insert(rel, sha256_file(&p)?);
+            let safe_p = sandbox.resolve_existing(&p)?;
+            let rel = sandbox.relative_posix(&safe_p)?;
+            hashes.insert(rel, sha256_file(&safe_p)?);
         }
     }
 
@@ -82,10 +94,13 @@ pub fn verify_bundle_files(
         let mut has_gerber = false;
         let mut has_drill = false;
         for p in entries {
-            let rel = sandbox.relative_posix(&p)?;
-            report.input_hashes.insert(rel.clone(), sha256_file(&p)?);
-            let txt = std::fs::read_to_string(&p)?;
-            let ext = p
+            let safe_p = sandbox.resolve_existing(&p)?;
+            let rel = sandbox.relative_posix(&safe_p)?;
+            report
+                .input_hashes
+                .insert(rel.clone(), sha256_file(&safe_p)?);
+            let txt = std::fs::read_to_string(&safe_p)?;
+            let ext = safe_p
                 .extension()
                 .and_then(|e| e.to_str())
                 .unwrap_or("")
@@ -136,31 +151,7 @@ pub fn verify_bundle_files(
             .input_hashes
             .insert(bom_rel.clone(), sha256_file(&p)?);
         let bom_txt = std::fs::read_to_string(&p)?;
-        let mut refs_in_csv = BTreeSet::new();
-        for (idx, line) in bom_txt.lines().enumerate() {
-            let trimmed = line.trim();
-            if idx == 0 || trimmed.is_empty() {
-                continue;
-            }
-            if let Some(first) = trimmed.split(',').next() {
-                refs_in_csv.insert(first.trim().to_string());
-            }
-        }
-        for part in &manifest.parts {
-            if !refs_in_csv.contains(&part.ref_des) {
-                report.push_diag(Diagnostic {
-                    severity: Severity::Error,
-                    code: "BUNDLE_BOM_MISMATCH".to_string(),
-                    design_object: part.ref_des.clone(),
-                    message: format!(
-                        "Manifest part '{}' missing from '{}'.",
-                        part.ref_des, bom_rel
-                    ),
-                    evidence: "missing BOM row".to_string(),
-                    remediation: "Regenerate bom.csv from canonical manifest.".to_string(),
-                });
-            }
-        }
+        verify_bom_csv_rows(bom_rel, &bom_txt, manifest, report);
     }
 
     if let Some(cpl_rel) = &manifest.artifacts.cpl_csv {
@@ -169,16 +160,7 @@ pub fn verify_bundle_files(
             .input_hashes
             .insert(cpl_rel.clone(), sha256_file(&p)?);
         let cpl_txt = std::fs::read_to_string(&p)?;
-        if cpl_txt.lines().count() < 2 {
-            report.push_diag(Diagnostic {
-                severity: Severity::Error,
-                code: "BUNDLE_CPL_MISMATCH".to_string(),
-                design_object: cpl_rel.clone(),
-                message: "Placement CSV (cpl.csv) contains no component rows.".to_string(),
-                evidence: "empty CPL".to_string(),
-                remediation: "Export valid pick-and-place coordinates.".to_string(),
-            });
-        }
+        verify_cpl_csv_rows(cpl_rel, &cpl_txt, manifest, report);
     }
 
     if check_staleness {
@@ -188,6 +170,268 @@ pub fn verify_bundle_files(
     Ok(())
 }
 
+fn verify_bom_csv_rows(
+    bom_rel: &str,
+    bom_txt: &str,
+    manifest: &ProjectManifest,
+    report: &mut EvidenceReport,
+) {
+    let mut lines = bom_txt.lines().filter(|l| !l.trim().is_empty());
+    let Some(header_line) = lines.next() else {
+        report.push_diag(Diagnostic {
+            severity: Severity::Error,
+            code: "BUNDLE_BOM_MISMATCH".to_string(),
+            design_object: bom_rel.to_string(),
+            message: format!("BOM CSV '{bom_rel}' is empty."),
+            evidence: "missing header".to_string(),
+            remediation: "Regenerate bom.csv from canonical manifest.".to_string(),
+        });
+        return;
+    };
+    let headers: Vec<String> = parse_csv_line(header_line)
+        .into_iter()
+        .map(|h| h.trim().to_ascii_lowercase())
+        .collect();
+    let idx_ref = find_col(&headers, &["ref", "designator"]).unwrap_or(0);
+    let idx_mpn = find_col(&headers, &["mpn", "part number"]);
+    let idx_qty = find_col(&headers, &["qty", "quantity"]);
+    let idx_fp = find_col(&headers, &["footprint", "package"]);
+
+    let mut rows_by_ref: HashMap<String, Vec<String>> = HashMap::new();
+    for line in lines {
+        let cols = parse_csv_line(line);
+        if let Some(ref_val) = cols.get(idx_ref) {
+            let key = ref_val.trim().to_string();
+            if !key.is_empty() {
+                rows_by_ref.insert(key, cols);
+            }
+        }
+    }
+
+    for part in &manifest.parts {
+        match rows_by_ref.get(&part.ref_des) {
+            None => report.push_diag(Diagnostic {
+                severity: Severity::Error,
+                code: "BUNDLE_BOM_MISMATCH".to_string(),
+                design_object: part.ref_des.clone(),
+                message: format!(
+                    "Manifest part '{}' missing from '{}'.",
+                    part.ref_des, bom_rel
+                ),
+                evidence: "missing BOM row".to_string(),
+                remediation: "Regenerate bom.csv from canonical manifest.".to_string(),
+            }),
+            Some(cols) => {
+                if let Some(i) = idx_mpn
+                    && cols.get(i).map(|s| s.trim()) != Some(part.mpn.as_str())
+                {
+                    report.push_diag(Diagnostic {
+                        severity: Severity::Error,
+                        code: "BUNDLE_BOM_MISMATCH".to_string(),
+                        design_object: part.ref_des.clone(),
+                        message: format!(
+                            "BOM MPN mismatch for '{}': csv {:?} != manifest '{}'.",
+                            part.ref_des,
+                            cols.get(i),
+                            part.mpn
+                        ),
+                        evidence: "MPN mismatch".to_string(),
+                        remediation: "Synchronize bom.csv MPN with manifest.".to_string(),
+                    });
+                }
+                if let Some(i) = idx_qty
+                    && cols.get(i).and_then(|s| s.trim().parse::<u32>().ok()) != Some(part.quantity)
+                {
+                    report.push_diag(Diagnostic {
+                        severity: Severity::Error,
+                        code: "BUNDLE_BOM_MISMATCH".to_string(),
+                        design_object: part.ref_des.clone(),
+                        message: format!(
+                            "BOM quantity mismatch for '{}': csv {:?} != manifest {}.",
+                            part.ref_des,
+                            cols.get(i),
+                            part.quantity
+                        ),
+                        evidence: "Qty mismatch".to_string(),
+                        remediation: "Synchronize bom.csv quantities with manifest.".to_string(),
+                    });
+                }
+                if let Some(i) = idx_fp
+                    && cols.get(i).map(|s| s.trim()) != Some(part.footprint.as_str())
+                {
+                    report.push_diag(Diagnostic {
+                        severity: Severity::Error,
+                        code: "BUNDLE_BOM_MISMATCH".to_string(),
+                        design_object: part.ref_des.clone(),
+                        message: format!(
+                            "BOM footprint mismatch for '{}': csv {:?} != manifest '{}'.",
+                            part.ref_des,
+                            cols.get(i),
+                            part.footprint
+                        ),
+                        evidence: "Footprint mismatch".to_string(),
+                        remediation: "Synchronize bom.csv footprints with manifest.".to_string(),
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn verify_cpl_csv_rows(
+    cpl_rel: &str,
+    cpl_txt: &str,
+    manifest: &ProjectManifest,
+    report: &mut EvidenceReport,
+) -> Vec<CplRow> {
+    let parsed = parse_cpl_rows(cpl_txt);
+    let Ok(rows) = parsed else {
+        report.push_diag(Diagnostic {
+            severity: Severity::Error,
+            code: "BUNDLE_CPL_MISMATCH".to_string(),
+            design_object: cpl_rel.to_string(),
+            message: format!(
+                "Placement CSV '{cpl_rel}' failed validation: {}",
+                parsed.unwrap_err()
+            ),
+            evidence: "invalid CPL rows".to_string(),
+            remediation:
+                "Export valid pick-and-place coordinates with numeric PosX/PosY/Rot and Side."
+                    .to_string(),
+        });
+        return Vec::new();
+    };
+    if rows.is_empty() {
+        report.push_diag(Diagnostic {
+            severity: Severity::Error,
+            code: "BUNDLE_CPL_MISMATCH".to_string(),
+            design_object: cpl_rel.to_string(),
+            message: "Placement CSV (cpl.csv) contains no component rows.".to_string(),
+            evidence: "empty CPL".to_string(),
+            remediation: "Export valid pick-and-place coordinates.".to_string(),
+        });
+        return rows;
+    }
+
+    let cpl_refs: BTreeSet<&str> = rows.iter().map(|r| r.ref_des.as_str()).collect();
+    for part in &manifest.parts {
+        if !cpl_refs.contains(part.ref_des.as_str()) {
+            report.push_diag(Diagnostic {
+                severity: Severity::Error,
+                code: "BUNDLE_CPL_MISMATCH".to_string(),
+                design_object: part.ref_des.clone(),
+                message: format!(
+                    "Manifest part '{}' missing from placement CSV '{}'.",
+                    part.ref_des, cpl_rel
+                ),
+                evidence: "missing CPL row".to_string(),
+                remediation: "Include all placed components in cpl.csv.".to_string(),
+            });
+        }
+    }
+    rows
+}
+
+fn parse_cpl_rows(cpl_txt: &str) -> Result<Vec<CplRow>, String> {
+    let mut lines = cpl_txt.lines().filter(|l| !l.trim().is_empty());
+    let header_line = lines.next().ok_or_else(|| "empty CPL file".to_string())?;
+    let headers: Vec<String> = parse_csv_line(header_line)
+        .into_iter()
+        .map(|h| h.trim().to_ascii_lowercase())
+        .collect();
+    let idx_ref = find_col(&headers, &["ref", "designator"]).unwrap_or(0);
+    let idx_x = find_col(&headers, &["posx", "mid x", "mid x(mm)"]).unwrap_or(3);
+    let idx_y = find_col(&headers, &["posy", "mid y", "mid y(mm)"]).unwrap_or(4);
+    let idx_rot = find_col(&headers, &["rot", "rotation"]).unwrap_or(5);
+    let idx_side = find_col(&headers, &["side", "layer"]).unwrap_or(6);
+
+    let mut out = Vec::new();
+    for line in lines {
+        let cols = parse_csv_line(line);
+        let ref_des = cols
+            .get(idx_ref)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "missing CPL designator".to_string())?;
+        let pos_x = cols
+            .get(idx_x)
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| format!("invalid PosX for '{ref_des}'"))?;
+        let pos_y = cols
+            .get(idx_y)
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| format!("invalid PosY for '{ref_des}'"))?;
+        let rot = cols
+            .get(idx_rot)
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| format!("invalid Rotation for '{ref_des}'"))?;
+        let side_raw = cols
+            .get(idx_side)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        if !matches!(side_raw.as_str(), "top" | "bottom" | "f.cu" | "b.cu") {
+            return Err(format!("invalid layer/side '{side_raw}' for '{ref_des}'"));
+        }
+        let side = if side_raw == "b.cu" {
+            "bottom".to_string()
+        } else if side_raw == "f.cu" {
+            "top".to_string()
+        } else {
+            side_raw
+        };
+        out.push(CplRow {
+            ref_des,
+            pos_x,
+            pos_y,
+            rot,
+            side,
+        });
+    }
+    Ok(out)
+}
+
+fn find_col(headers: &[String], candidates: &[&str]) -> Option<usize> {
+    headers
+        .iter()
+        .position(|h| candidates.iter().any(|c| h == c))
+}
+
+fn parse_csv_line(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => {
+                if in_quotes && chars.peek() == Some(&'"') {
+                    cur.push('"');
+                    chars.next();
+                } else {
+                    in_quotes = !in_quotes;
+                }
+            }
+            ',' if !in_quotes => {
+                fields.push(std::mem::take(&mut cur));
+            }
+            other => cur.push(other),
+        }
+    }
+    fields.push(cur);
+    fields
+}
+
+fn csv_cell(val: &str) -> String {
+    if val.contains(',') || val.contains('"') || val.contains('\n') {
+        format!("\"{}\"", val.replace('"', "\"\""))
+    } else {
+        val.to_string()
+    }
+}
+
 fn verify_export_freshness(
     sandbox: &ProjectSandbox,
     manifest: &ProjectManifest,
@@ -195,7 +439,6 @@ fn verify_export_freshness(
 ) -> MakeyResult<()> {
     let current_hashes = collect_source_hashes(sandbox, manifest)?;
 
-    // Check bundle-manifest.json if declared via exports or artifacts.bundle_dir
     let bm_rel = manifest
         .exports
         .as_ref()
@@ -271,11 +514,12 @@ fn verify_export_freshness(
 /// Runs verification and creates a deterministic fabrication ZIP bundle inside `out_rel`.
 pub fn run_export(sandbox: &ProjectSandbox, out_rel: &Path) -> MakeyResult<EvidenceReport> {
     let (_, manifest) = load_manifest(sandbox)?;
-    let check_report = run_check_without_staleness(sandbox)?;
+    validate_safe_identifier(&manifest.project_id)?;
+
+    let mut check_report = run_check_without_staleness(sandbox)?;
     if !check_report.status.is_ok() {
-        let mut failed = check_report;
-        failed.command = "export".to_string();
-        return Ok(failed);
+        check_report.command = "export".to_string();
+        return Ok(check_report);
     }
 
     let out_dir = sandbox.resolve(out_rel)?;
@@ -284,7 +528,6 @@ pub fn run_export(sandbox: &ProjectSandbox, out_rel: &Path) -> MakeyResult<Evide
     let source_hashes = collect_source_hashes(sandbox, &manifest)?;
     let mut payload_files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
 
-    // Package project manifest + fabrication files cleanly using sorted deterministic paths.
     let manifest_bytes = std::fs::read(sandbox.resolve_existing(Path::new(MANIFEST_FILENAME))?)?;
     payload_files.insert("makey.project.json".to_string(), manifest_bytes);
 
@@ -321,8 +564,66 @@ pub fn run_export(sandbox: &ProjectSandbox, out_rel: &Path) -> MakeyResult<Evide
             .collect();
         entries.sort();
         for p in entries {
-            let fname = p.file_name().and_then(|n| n.to_str()).unwrap_or("layer");
-            payload_files.insert(format!("fab/pcb/gerbers/{fname}"), std::fs::read(&p)?);
+            let safe_p = sandbox.resolve_existing(&p)?;
+            let fname = safe_p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("layer");
+            payload_files.insert(format!("fab/pcb/gerbers/{fname}"), std::fs::read(&safe_p)?);
+        }
+    }
+
+    // Generate deterministic vendor-formatted BOM and CPL CSV profiles (JLCPCB & PCBWay).
+    let (jlc_bom, pw_bom) = format_vendor_boms(&manifest);
+    payload_files.insert(
+        "fab/vendors/jlcpcb/bom.csv".to_string(),
+        jlc_bom.into_bytes(),
+    );
+    payload_files.insert(
+        "fab/vendors/pcbway/bom.csv".to_string(),
+        pw_bom.into_bytes(),
+    );
+
+    if let Some(cpl_rel) = &manifest.artifacts.cpl_csv {
+        let p = sandbox.resolve_existing(Path::new(cpl_rel))?;
+        let cpl_txt = std::fs::read_to_string(&p)?;
+        if let Ok(rows) = parse_cpl_rows(&cpl_txt) {
+            let (jlc_cpl, pw_cpl) = format_vendor_cpls(&rows);
+            payload_files.insert(
+                "fab/vendors/jlcpcb/cpl.csv".to_string(),
+                jlc_cpl.into_bytes(),
+            );
+            payload_files.insert(
+                "fab/vendors/pcbway/cpl.csv".to_string(),
+                pw_cpl.into_bytes(),
+            );
+        }
+    }
+
+    let tools = probe_external_tools();
+    if let Some(fc_rel) = &manifest.artifacts.enclosure_freecad {
+        let fc_path = sandbox.resolve_existing(Path::new(fc_rel))?;
+        if let Ok(tmp) = ScopedTempDir::new("makey-step") {
+            let step_path = tmp.path().join("enclosure.step");
+            match try_export_freecad_step(&fc_path, &step_path, &tools) {
+                Ok(true) => {
+                    payload_files.insert(
+                        "fab/enclosure/enclosure.step".to_string(),
+                        std::fs::read(&step_path)?,
+                    );
+                }
+                Ok(false) => {
+                    check_report.coverage_limits.push(
+                        "FreeCADCmd not installed; enclosure.step omitted from bundle (editable enclosure.py included)."
+                            .to_string(),
+                    );
+                }
+                Err(msg) => {
+                    check_report
+                        .coverage_limits
+                        .push(format!("FreeCADCmd STEP export skipped: {msg}"));
+                }
+            }
         }
     }
 
@@ -346,20 +647,20 @@ pub fn run_export(sandbox: &ProjectSandbox, out_rel: &Path) -> MakeyResult<Evide
     let bm_bytes = serde_json::to_vec_pretty(&bundle_manifest)?;
     payload_files.insert("bundle-manifest.json".to_string(), bm_bytes.clone());
 
-    let bm_path = out_dir.join("bundle-manifest.json");
+    let bm_path = sandbox.resolve(&out_rel.join("bundle-manifest.json"))?;
     std::fs::write(&bm_path, &bm_bytes)?;
 
     let zip_name = format!(
         "makey-bundle-{}-rev{}.zip",
         manifest.project_id, manifest.revision
     );
-    let zip_path = out_dir.join(&zip_name);
+    let zip_path = sandbox.resolve(&out_rel.join(&zip_name))?;
     write_deterministic_zip(&zip_path, &payload_files)?;
     let zip_hash = sha256_file(&zip_path)?;
 
     let mut report = EvidenceReport::new("export", sandbox.root_display(), manifest.revision);
     report.input_hashes = source_hashes;
-    report.tool_versions = probe_external_tools();
+    report.tool_versions = tools;
     report
         .artifact_digests
         .insert(sandbox.relative_posix(&zip_path)?, zip_hash.clone());
@@ -377,6 +678,62 @@ pub fn run_export(sandbox: &ProjectSandbox, out_rel: &Path) -> MakeyResult<Evide
         "file_count": payload_files.len(),
     });
     Ok(report)
+}
+
+pub fn format_vendor_boms(manifest: &ProjectManifest) -> (String, String) {
+    use std::fmt::Write;
+    let mut jlc = String::from("Comment,Designator,Footprint,LCSC Part #\n");
+    let mut pw =
+        String::from("Designator,Quantity,Manufacturer,Part Number,Footprint,Description\n");
+    for part in &manifest.parts {
+        let lcsc = part.lcsc_part.as_deref().unwrap_or("");
+        let _ = writeln!(
+            jlc,
+            "{},{},{},{}",
+            csv_cell(&part.mpn),
+            csv_cell(&part.ref_des),
+            csv_cell(&part.footprint),
+            csv_cell(lcsc)
+        );
+        let _ = writeln!(
+            pw,
+            "{},{},{},{},{},{}",
+            csv_cell(&part.ref_des),
+            part.quantity,
+            csv_cell(&part.manufacturer),
+            csv_cell(&part.mpn),
+            csv_cell(&part.footprint),
+            csv_cell(&part.notes)
+        );
+    }
+    (jlc, pw)
+}
+
+fn format_vendor_cpls(rows: &[CplRow]) -> (String, String) {
+    use std::fmt::Write;
+    let mut jlc = String::from("Designator,Mid X,Mid Y,Rotation,Layer\n");
+    let mut pw = String::from("Designator,Layer,Mid X(mm),Mid Y(mm),Rotation\n");
+    for r in rows {
+        let _ = writeln!(
+            jlc,
+            "{},{:.3},{:.3},{:.1},{}",
+            csv_cell(&r.ref_des),
+            r.pos_x,
+            r.pos_y,
+            r.rot,
+            csv_cell(&r.side)
+        );
+        let _ = writeln!(
+            pw,
+            "{},{},{:.3},{:.3},{:.1}",
+            csv_cell(&r.ref_des),
+            csv_cell(&r.side),
+            r.pos_x,
+            r.pos_y,
+            r.rot
+        );
+    }
+    (jlc, pw)
 }
 
 fn write_deterministic_zip(zip_path: &Path, files: &BTreeMap<String, Vec<u8>>) -> MakeyResult<()> {
@@ -397,4 +754,66 @@ fn write_deterministic_zip(zip_path: &Path, files: &BTreeMap<String, Vec<u8>>) -
     zw.finish()
         .map_err(|e| MakeyError::ParseError(format!("zip finish error: {e}")))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::temp::ScopedTempDir;
+    use std::io::Read;
+    use zip::ZipArchive;
+
+    fn copy_dir_all(src: &Path, dst: &Path) {
+        std::fs::create_dir_all(dst).unwrap();
+        for entry in std::fs::read_dir(src).unwrap() {
+            let entry = entry.unwrap();
+            let ty = entry.file_type().unwrap();
+            if ty.is_dir() {
+                copy_dir_all(&entry.path(), &dst.join(entry.file_name()));
+            } else {
+                std::fs::copy(entry.path(), dst.join(entry.file_name())).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn exported_zip_contains_valid_jlcpcb_and_pcbway_csvs() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("fixtures/fleet-lantern/custom-carrier");
+        let tmp = ScopedTempDir::new("makey_bundle_zip_test").unwrap();
+        let ws = tmp.path().join("ws");
+        copy_dir_all(&root, &ws);
+        let sb = ProjectSandbox::new(&ws).unwrap();
+        let exp = run_export(&sb, Path::new("out")).unwrap();
+        let zip_path = ws.join(exp.data["zip_path"].as_str().unwrap());
+        let mut arc = ZipArchive::new(std::fs::File::open(&zip_path).unwrap()).unwrap();
+        for (entry, expected_hdr) in [
+            (
+                "fab/vendors/jlcpcb/bom.csv",
+                "Comment,Designator,Footprint,LCSC Part #",
+            ),
+            (
+                "fab/vendors/jlcpcb/cpl.csv",
+                "Designator,Mid X,Mid Y,Rotation,Layer",
+            ),
+            (
+                "fab/vendors/pcbway/bom.csv",
+                "Designator,Quantity,Manufacturer,Part Number,Footprint,Description",
+            ),
+            (
+                "fab/vendors/pcbway/cpl.csv",
+                "Designator,Layer,Mid X(mm),Mid Y(mm),Rotation",
+            ),
+        ] {
+            let mut f = arc.by_name(entry).unwrap();
+            let mut s = String::new();
+            f.read_to_string(&mut s).unwrap();
+            assert_eq!(s.lines().next().unwrap(), expected_hdr);
+            assert!(s.lines().count() >= 6);
+        }
+    }
 }

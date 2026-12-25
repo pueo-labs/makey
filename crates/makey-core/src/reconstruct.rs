@@ -1,63 +1,14 @@
-use crate::cad::{Triangle, build_3mf_bytes, emit_voxel_boundary, format_ascii_stl};
+use crate::cad::{
+    Triangle, build_3mf_bytes, emit_voxel_boundary, format_ascii_stl, parse_mesh_file,
+};
+use crate::catalog::{PinnedBoardSpec, load_board_catalog};
 use crate::doctor::probe_external_tools;
 use crate::error::MakeyResult;
 use crate::sandbox::ProjectSandbox;
 use crate::schema::{CheckStatus, Diagnostic, EvidenceReport, Severity, sha256_bytes, sha256_file};
+use crate::temp::{sanitize_comment_text, xml_escape};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PinnedBoardSpec {
-    pub profile_id: &'static str,
-    pub manufacturer: &'static str,
-    pub module_name: &'static str,
-    pub length_mm: f64,
-    pub width_mm: f64,
-    pub header_pitch_mm: f64,
-    pub header_pins: u32,
-    pub usb_port_count: u32,
-    pub supports_usb_midi: bool,
-    pub doc_url: &'static str,
-}
-
-pub const BOARD_CATALOG: &[PinnedBoardSpec] = &[
-    PinnedBoardSpec {
-        profile_id: "ESP32-C6-DevKitC-1-v1.2",
-        manufacturer: "Espressif Systems",
-        module_name: "ESP32-C6-WROOM-1",
-        length_mm: 51.80,
-        width_mm: 25.40,
-        header_pitch_mm: 22.86,
-        header_pins: 32,
-        usb_port_count: 2,
-        supports_usb_midi: false,
-        doc_url: "https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c6/esp32-c6-devkitc-1/user_guide.html",
-    },
-    PinnedBoardSpec {
-        profile_id: "ESP32-C6-DevKitM-1",
-        manufacturer: "Espressif Systems",
-        module_name: "ESP32-C6-MINI-1",
-        length_mm: 48.26,
-        width_mm: 25.40,
-        header_pitch_mm: 22.86,
-        header_pins: 32,
-        usb_port_count: 2,
-        supports_usb_midi: false,
-        doc_url: "https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c6/esp32-c6-devkitm-1/user_guide.html",
-    },
-    PinnedBoardSpec {
-        profile_id: "ESP32-S3-DevKitC-1",
-        manufacturer: "Espressif Systems",
-        module_name: "ESP32-S3-WROOM-1",
-        length_mm: 62.74,
-        width_mm: 25.40,
-        header_pitch_mm: 22.86,
-        header_pins: 44,
-        usb_port_count: 2,
-        supports_usb_midi: true,
-        doc_url: "https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/hw-reference/esp32s3/user-guide-devkitc-1.html",
-    },
-];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CapturePackage {
@@ -88,6 +39,8 @@ pub struct PhotoView {
     pub scale_px_per_mm: f64,
     #[serde(default)]
     pub glossy_or_featureless: bool,
+    #[serde(default)]
+    pub image_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,9 +93,18 @@ pub struct DimensionTableRow {
     pub status: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct ReferenceMeshComparison {
+    pub path: String,
+    pub size_mm: [f64; 3],
+    pub manifold_ok: bool,
+    pub diameter_delta_mm: Option<f64>,
+    pub height_delta_mm: Option<f64>,
+}
+
 /// Validates measured photo-to-CAD captures or dev-board variant alignment
-/// inside `sandbox`, emitting parametric CAD + tolerance coupon + overlay
-/// when valid, and refusing unobservable dimensions or blind variant swaps.
+/// inside `sandbox`, emitting parametric cylindrical CAD + tolerance coupon +
+/// overlay when valid, and refusing unobservable dimensions or blind variant swaps.
 pub fn run_reconstruct(
     sandbox: &ProjectSandbox,
     capture_rel: &Path,
@@ -160,13 +122,6 @@ pub fn run_reconstruct(
     );
     report.tool_versions = probe_external_tools();
 
-    if let Some(ref_rel) = &capture.reference_mesh_path {
-        let ref_path = sandbox.resolve_existing(Path::new(ref_rel))?;
-        report
-            .input_hashes
-            .insert(ref_rel.clone(), sha256_file(&ref_path)?);
-    }
-
     if capture.views.len() < 3 {
         report.push_diag(Diagnostic {
             severity: Severity::Error,
@@ -182,12 +137,12 @@ pub fn run_reconstruct(
     }
 
     let scales: Vec<f64> = capture.views.iter().map(|v| v.scale_px_per_mm).collect();
-    if scales.iter().any(|&s| s <= 0.0) {
+    if scales.iter().any(|&s| !s.is_finite() || s <= 0.0) {
         report.push_diag(Diagnostic {
             severity: Severity::Error,
             code: "RECON_MISSING_SCALE_REFERENCE".to_string(),
             design_object: "views".to_string(),
-            message: "One or more photo views lack positive calibrated px/mm metric scale."
+            message: "One or more photo views lack positive finite calibrated px/mm metric scale."
                 .to_string(),
             evidence: format!("scales={scales:?}"),
             remediation: "Calibrate each photo against a physical ruler or checkerboard."
@@ -195,14 +150,54 @@ pub fn run_reconstruct(
         });
     }
 
-    // Check critical dimensions: reject unobservable dimensions rather than hallucinating!
+    for view in &capture.views {
+        if let Some(img_rel) = &view.image_path {
+            let img_path = sandbox.resolve_existing(Path::new(img_rel))?;
+            let bytes = std::fs::read(&img_path)?;
+            report
+                .input_hashes
+                .insert(sandbox.relative_posix(&img_path)?, sha256_bytes(&bytes));
+            match parse_image_dimensions(&bytes) {
+                Some((w, h)) if w >= 640 && h >= 480 => {}
+                Some((w, h)) => {
+                    report.push_diag(Diagnostic {
+                        severity: Severity::Error,
+                        code: "RECON_LOW_RES_IMAGE".to_string(),
+                        design_object: view.id.clone(),
+                        message: format!(
+                            "Photo view '{}' resolution {w}x{h} is below 640x480 minimum for metric scale extraction.",
+                            view.id
+                        ),
+                        evidence: format!("{img_rel} -> {w}x{h}"),
+                        remediation: "Capture a higher-resolution photo with legible ruler/checkerboard ticks.".to_string(),
+                    });
+                }
+                None => {
+                    report.push_diag(Diagnostic {
+                        severity: Severity::Error,
+                        code: "RECON_INVALID_IMAGE".to_string(),
+                        design_object: view.id.clone(),
+                        message: format!(
+                            "Photo view '{}' image '{}' does not contain a valid PNG/JPEG header.",
+                            view.id, img_rel
+                        ),
+                        evidence: img_rel.clone(),
+                        remediation: "Supply a valid local PNG or JPEG capture photo.".to_string(),
+                    });
+                }
+            }
+        }
+    }
+
     let mut dim_rows = Vec::new();
     let mut dims_map = std::collections::BTreeMap::new();
     let mut unobservable_features = Vec::new();
 
     for m in &capture.measurements {
         match (m.measured_mm, m.uncertainty_mm) {
-            (Some(val), Some(unc)) if val > 0.0 => {
+            (Some(val), Some(unc))
+                if val.is_finite() && unc.is_finite() && val > 0.0 && unc >= 0.0 =>
+            {
                 dims_map.insert(m.feature.clone(), val);
                 let (err_opt, row_status) = if m.held_out {
                     if let Some(actual) = m.held_out_actual_mm {
@@ -267,6 +262,60 @@ pub fn run_reconstruct(
         }
     }
 
+    // Parse & compare imported reference mesh when provided.
+    let mut ref_mesh_cmp: Option<ReferenceMeshComparison> = None;
+    if let Some(ref_rel) = &capture.reference_mesh_path {
+        let ref_path = sandbox.resolve_existing(Path::new(ref_rel))?;
+        report
+            .input_hashes
+            .insert(ref_rel.clone(), sha256_file(&ref_path)?);
+        let parsed_ref = parse_mesh_file(&ref_path)?;
+        let ref_d = parsed_ref.stats.size_mm[0].max(parsed_ref.stats.size_mm[1]);
+        let ref_h = parsed_ref.stats.size_mm[2];
+        let d_delta = dims_map
+            .get("outer_diameter_mm")
+            .map(|&d| ((ref_d - d).abs() * 1000.0).round() / 1000.0);
+        let h_delta = dims_map
+            .get("height_mm")
+            .map(|&h| ((ref_h - h).abs() * 1000.0).round() / 1000.0);
+        let tol = capture.machine_profiles.print_fdm_mm + 0.35;
+        if let Some(dd) = d_delta
+            && dd > tol
+        {
+            report.push_diag(Diagnostic {
+                severity: Severity::Error,
+                code: "RECON_REFERENCE_MESH_DEVIATION".to_string(),
+                design_object: ref_rel.clone(),
+                message: format!(
+                    "Reference mesh XY extent {ref_d:.2} mm deviates {dd:.2} mm from measured outer diameter (limit {tol:.2} mm)."
+                ),
+                evidence: format!("ref_size={:?}", parsed_ref.stats.size_mm),
+                remediation: "Re-scale reference mesh against metric ruler/caliper ground truth.".to_string(),
+            });
+        }
+        if let Some(hd) = h_delta
+            && hd > tol
+        {
+            report.push_diag(Diagnostic {
+                severity: Severity::Error,
+                code: "RECON_REFERENCE_MESH_DEVIATION".to_string(),
+                design_object: ref_rel.clone(),
+                message: format!(
+                    "Reference mesh Z height {ref_h:.2} mm deviates {hd:.2} mm from measured height (limit {tol:.2} mm)."
+                ),
+                evidence: format!("ref_size={:?}", parsed_ref.stats.size_mm),
+                remediation: "Re-check metric reference scale and caliper Z measurement.".to_string(),
+            });
+        }
+        ref_mesh_cmp = Some(ReferenceMeshComparison {
+            path: ref_rel.clone(),
+            size_mm: parsed_ref.stats.size_mm,
+            manifold_ok: parsed_ref.stats.manifold_edges_ok,
+            diameter_delta_mm: d_delta,
+            height_delta_mm: h_delta,
+        });
+    }
+
     if let Some(mating) = &capture.mating_part
         && unobservable_features.is_empty()
     {
@@ -302,29 +351,30 @@ pub fn run_reconstruct(
         }
     }
 
-    // Board identification & blind variant swap guard (Workflow 2)
-    let mut matched_board: Option<&PinnedBoardSpec> = None;
+    let boards = load_board_catalog(Some(sandbox))?;
+    let mut matched_board: Option<PinnedBoardSpec> = None;
     if let Some(obs) = &capture.board_observation {
-        let declared = BOARD_CATALOG
-            .iter()
-            .find(|b| b.profile_id == obs.declared_profile);
+        let declared = boards.iter().find(|b| b.profile_id == obs.declared_profile);
         match declared {
             None => {
                 report.push_diag(Diagnostic {
                     severity: Severity::Error,
                     code: "BOARD_UNKNOWN_PROFILE".to_string(),
                     design_object: obs.declared_profile.clone(),
-                    message: format!("Declared board profile '{}' is not pinned in catalog.", obs.declared_profile),
+                    message: format!(
+                        "Declared board profile '{}' is not pinned in catalog.",
+                        obs.declared_profile
+                    ),
                     evidence: obs.declared_profile.clone(),
                     remediation: "Select or register exact manufacturer board revision and official mechanical drawing.".to_string(),
                 });
             }
             Some(spec) => {
-                matched_board = Some(spec);
+                matched_board = Some(spec.clone());
                 let len_diff = (obs.measured_length_mm - spec.length_mm).abs();
                 let wid_diff = (obs.measured_width_mm - spec.width_mm).abs();
                 let pitch_diff = (obs.measured_header_pitch_mm - spec.header_pitch_mm).abs();
-                let module_mismatch = !obs.observed_module.eq_ignore_ascii_case(spec.module_name);
+                let module_mismatch = !obs.observed_module.eq_ignore_ascii_case(&spec.module_name);
 
                 if len_diff > 0.60
                     || wid_diff > 0.60
@@ -332,7 +382,7 @@ pub fn run_reconstruct(
                     || module_mismatch
                     || obs.usb_port_count != spec.usb_port_count
                 {
-                    let candidate_hint = BOARD_CATALOG
+                    let candidate_hint = boards
                         .iter()
                         .find(|b| (obs.measured_length_mm - b.length_mm).abs() <= 0.60)
                         .map(|b| format!(" (measurements closely match '{}')", b.profile_id))
@@ -362,7 +412,7 @@ pub fn run_reconstruct(
                     report.push_diag(Diagnostic {
                         severity: Severity::Warn,
                         code: "BOARD_OWNER_CONFIRMATION_PENDING".to_string(),
-                        design_object: spec.profile_id.to_string(),
+                        design_object: spec.profile_id.clone(),
                         message: "Board identification requires explicit owner confirmation."
                             .to_string(),
                         evidence: "owner_confirmed=false".to_string(),
@@ -408,11 +458,11 @@ pub fn run_reconstruct(
             "selected_route": selected_route,
             "unobservable_features": unobservable_features,
             "dimension_table": dim_rows,
+            "reference_mesh_comparison": ref_mesh_cmp,
         });
         return Ok(report);
     }
 
-    // Generate real editable manufacturing CAD, tolerance coupon, dimension table, and SVG overlay.
     std::fs::create_dir_all(&out_dir)?;
     let outer_d = dims_map.get("outer_diameter_mm").copied().unwrap_or(28.0);
     let height = dims_map.get("height_mm").copied().unwrap_or(18.0);
@@ -426,7 +476,7 @@ pub fn run_reconstruct(
     let scad_path = out_dir.join("part.scad");
     std::fs::write(&scad_path, &scad_txt)?;
 
-    let part_tris = build_stepped_knob_mesh(outer_d, height, bore_d, bore_depth);
+    let part_tris = build_cylindrical_knob_mesh(outer_d, height, bore_d, bore_depth, 32);
     let stl_txt = format_ascii_stl(&capture.object_name, &part_tris);
     let stl_path = out_dir.join("part.stl");
     std::fs::write(&stl_path, &stl_txt)?;
@@ -450,6 +500,7 @@ pub fn run_reconstruct(
         "object_name": capture.object_name,
         "selected_route": selected_route,
         "machine_tolerances_mm": capture.machine_profiles,
+        "reference_mesh_comparison": ref_mesh_cmp,
         "rows": dim_rows,
     }))?;
     let dim_path = out_dir.join("dimension_table.json");
@@ -486,6 +537,7 @@ pub fn run_reconstruct(
         "selected_route": selected_route,
         "matched_board": matched_board.map(|b| b.profile_id),
         "dimension_table": dim_rows,
+        "reference_mesh_comparison": ref_mesh_cmp,
         "outputs": {
             "scad": sandbox.relative_posix(&scad_path)?,
             "stl": sandbox.relative_posix(&stl_path)?,
@@ -501,29 +553,80 @@ pub fn run_reconstruct(
 }
 
 fn format_knob_scad(name: &str, outer_d: f64, height: f64, bore_d: f64, bore_depth: f64) -> String {
+    let safe_name = sanitize_comment_text(name);
     format!(
-        "// Parametric replacement part: {name}\n// Units: mm (edit parameters directly; keep reference mesh separate)\nouter_d = {outer_d:.2};\nheight = {height:.2};\nbore_d = {bore_d:.2};\nbore_depth = {bore_depth:.2};\n\ndifference() {{\n  cylinder(d=outer_d, h=height, $fn=48);\n  translate([0, 0, -0.5])\n    cylinder(d=bore_d, h=bore_depth + 0.5, $fn=32);\n}}\n"
+        "// Parametric replacement part: {safe_name}\n// Units: mm (edit parameters directly; keep reference mesh separate)\nouter_d = {outer_d:.2};\nheight = {height:.2};\nbore_d = {bore_d:.2};\nbore_depth = {bore_depth:.2};\n\ndifference() {{\n  cylinder(d=outer_d, h=height, $fn=48);\n  translate([0, 0, -0.5])\n    cylinder(d=bore_d, h=bore_depth + 0.5, $fn=32);\n}}\n"
     )
 }
 
-/// Builds a watertight rectilinear approximation of a replacement knob with
-/// square-approximated central bore for mating fit and printable checks.
-fn build_stepped_knob_mesh(
+/// Builds a closed outward-wound watertight 2-manifold cylindrical knob mesh
+/// with a true circular central blind bore (`0` non-manifold edges).
+pub fn build_cylindrical_knob_mesh(
     outer_d: f64,
     height: f64,
     bore_d: f64,
     bore_depth: f64,
+    segments: usize,
 ) -> Vec<Triangle> {
-    let r_out = outer_d * 0.5;
-    let r_bore = (bore_d * 0.5).min(r_out - 1.5).max(0.5);
-    let bd = bore_depth.min(height - 1.5).max(1.0);
-    let xs = vec![0.0, r_out - r_bore, r_out + r_bore, outer_d];
-    let ys = vec![0.0, r_out - r_bore, r_out + r_bore, outer_d];
-    let zs = vec![0.0, bd, height];
-    let mut solid = vec![vec![vec![true; 2]; 3]; 3];
-    // Hollow central bore cell at z in [0, bd]
-    solid[1][1][0] = false;
-    emit_voxel_boundary(&xs, &ys, &zs, &solid)
+    let n = segments.max(12);
+    let r_out = (outer_d * 0.5).max(3.0);
+    let r_bore = (bore_d * 0.5).min(r_out - 1.2).max(0.5);
+    let bd = bore_depth.min(height - 1.2).max(0.8);
+    let cx = r_out;
+    let cy = r_out;
+
+    let mut outer_bot = Vec::with_capacity(n);
+    let mut outer_top = Vec::with_capacity(n);
+    let mut bore_bot = Vec::with_capacity(n);
+    let mut bore_ceil = Vec::with_capacity(n);
+
+    for i in 0..n {
+        let ang = (2.0 * std::f64::consts::PI * (i as f64)) / (n as f64);
+        let (sin_a, cos_a) = ang.sin_cos();
+        outer_bot.push([cx + r_out * cos_a, cy + r_out * sin_a, 0.0]);
+        outer_top.push([cx + r_out * cos_a, cy + r_out * sin_a, height]);
+        bore_bot.push([cx + r_bore * cos_a, cy + r_bore * sin_a, 0.0]);
+        bore_ceil.push([cx + r_bore * cos_a, cy + r_bore * sin_a, bd]);
+    }
+
+    let top_center = [cx, cy, height];
+    let ceil_center = [cx, cy, bd];
+    let mut tris = Vec::with_capacity(n * 8);
+
+    for i in 0..n {
+        let j = (i + 1) % n;
+        // Top disk (+Z outward)
+        tris.push(Triangle {
+            v: [top_center, outer_top[i], outer_top[j]],
+        });
+        // Outer cylindrical wall (+R outward)
+        tris.push(Triangle {
+            v: [outer_bot[i], outer_bot[j], outer_top[j]],
+        });
+        tris.push(Triangle {
+            v: [outer_bot[i], outer_top[j], outer_top[i]],
+        });
+        // Bottom annular ring (-Z outward)
+        tris.push(Triangle {
+            v: [outer_bot[j], outer_bot[i], bore_bot[i]],
+        });
+        tris.push(Triangle {
+            v: [outer_bot[j], bore_bot[i], bore_bot[j]],
+        });
+        // Bore inner cylindrical wall (-R inward into bore cavity)
+        tris.push(Triangle {
+            v: [bore_bot[i], bore_ceil[i], bore_ceil[j]],
+        });
+        tris.push(Triangle {
+            v: [bore_bot[i], bore_ceil[j], bore_bot[j]],
+        });
+        // Bore ceiling (-Z downward into bore cavity)
+        tris.push(Triangle {
+            v: [ceil_center, bore_ceil[j], bore_ceil[i]],
+        });
+    }
+
+    tris
 }
 
 fn build_tolerance_coupon_mesh(shaft_d: f64) -> Vec<Triangle> {
@@ -540,11 +643,82 @@ fn build_tolerance_coupon_mesh(shaft_d: f64) -> Vec<Triangle> {
 }
 
 fn format_overlay_svg(name: &str, outer_d: f64, height: f64, bore_d: f64) -> String {
+    let safe_name = xml_escape(name);
     format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"320\" height=\"180\" viewBox=\"0 0 320 180\">\n  <rect width=\"320\" height=\"180\" fill=\"#f8fafc\"/>\n  <text x=\"16\" y=\"24\" font-family=\"monospace\" font-size=\"13\" fill=\"#0f172a\">{name} (OD={outer_d:.2}mm H={height:.2}mm Bore={bore_d:.2}mm)</text>\n  <circle cx=\"90\" cy=\"100\" r=\"{:.1}\" fill=\"none\" stroke=\"#2563eb\" stroke-width=\"2\"/>\n  <circle cx=\"90\" cy=\"100\" r=\"{:.1}\" fill=\"none\" stroke=\"#dc2626\" stroke-width=\"1.5\" stroke-dasharray=\"4 2\"/>\n  <rect x=\"180\" y=\"60\" width=\"{:.1}\" height=\"{:.1}\" fill=\"none\" stroke=\"#0f172a\" stroke-width=\"2\"/>\n  <text x=\"16\" y=\"165\" font-family=\"monospace\" font-size=\"10\" fill=\"#475569\">Blue=CAD outer | Red=caliper bore clearance | Black=side profile</text>\n</svg>\n",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"320\" height=\"180\" viewBox=\"0 0 320 180\">\n  <rect width=\"320\" height=\"180\" fill=\"#f8fafc\"/>\n  <text x=\"16\" y=\"24\" font-family=\"monospace\" font-size=\"13\" fill=\"#0f172a\">{safe_name} (OD={outer_d:.2}mm H={height:.2}mm Bore={bore_d:.2}mm)</text>\n  <circle cx=\"90\" cy=\"100\" r=\"{:.1}\" fill=\"none\" stroke=\"#2563eb\" stroke-width=\"2\"/>\n  <circle cx=\"90\" cy=\"100\" r=\"{:.1}\" fill=\"none\" stroke=\"#dc2626\" stroke-width=\"1.5\" stroke-dasharray=\"4 2\"/>\n  <rect x=\"180\" y=\"60\" width=\"{:.1}\" height=\"{:.1}\" fill=\"none\" stroke=\"#0f172a\" stroke-width=\"2\"/>\n  <text x=\"16\" y=\"165\" font-family=\"monospace\" font-size=\"10\" fill=\"#475569\">Blue=CAD outer | Red=caliper bore clearance | Black=side profile</text>\n</svg>\n",
         outer_d * 1.5,
         bore_d * 1.5,
         outer_d * 2.5,
         height * 2.5
     )
+}
+
+/// Parses PNG (IHDR) or JPEG (SOF0/SOF1/SOF2) image dimensions `(width, height)`.
+pub fn parse_image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    const PNG_SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if bytes.len() >= 24 && &bytes[..8] == PNG_SIG && &bytes[12..16] == b"IHDR" {
+        let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+        let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+        return Some((w, h));
+    }
+
+    if bytes.len() >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
+        let mut i = 2usize;
+        while i + 3 < bytes.len() {
+            if bytes[i] != 0xFF {
+                i += 1;
+                continue;
+            }
+            while i < bytes.len() && bytes[i] == 0xFF {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            let marker = bytes[i];
+            i += 1;
+            if marker == 0xD9 || marker == 0xDA {
+                break;
+            }
+            if i + 1 >= bytes.len() {
+                break;
+            }
+            let seg_len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
+            if seg_len < 2 || i + seg_len > bytes.len() {
+                break;
+            }
+            if matches!(marker, 0xC0..=0xC2) && seg_len >= 7 {
+                let h = u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]) as u32;
+                let w = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
+                return Some((w, h));
+            }
+            i += seg_len;
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cad::compute_mesh_stats;
+
+    #[test]
+    fn cylindrical_knob_mesh_is_watertight_manifold() {
+        let tris = build_cylindrical_knob_mesh(28.0, 18.0, 6.2, 10.0, 32);
+        let stats = compute_mesh_stats(&tris);
+        assert!(stats.manifold_edges_ok, "non-manifold: {stats:?}");
+        assert_eq!(stats.non_manifold_edge_count, 0);
+        assert!((stats.size_mm[0] - 28.0).abs() < 0.05);
+        assert!((stats.size_mm[2] - 18.0).abs() < 0.01);
+        assert!(stats.signed_volume_mm3 > 9000.0);
+    }
+
+    #[test]
+    fn parses_png_ihdr_dimensions() {
+        let mut png = Vec::from(&b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"[..]);
+        png.extend_from_slice(&800u32.to_be_bytes());
+        png.extend_from_slice(&600u32.to_be_bytes());
+        assert_eq!(parse_image_dimensions(&png), Some((800, 600)));
+    }
 }

@@ -1,5 +1,6 @@
 use crate::bundle::run_export;
 use crate::cad::sync_enclosure_report;
+use crate::catalog::run_catalog;
 use crate::check::run_check;
 use crate::doctor::run_doctor;
 use crate::error::{MakeyError, MakeyResult};
@@ -16,6 +17,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
+const MAX_MCP_LINE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_MCP_QUANTITY: u64 = 100_000;
 
 #[derive(Debug, Deserialize)]
 struct JsonRpcRequest {
@@ -52,9 +55,43 @@ pub fn serve_stdio(
     reader: impl Read,
     mut writer: impl Write,
 ) -> MakeyResult<()> {
-    let buf_reader = BufReader::new(reader);
-    for line_res in buf_reader.lines() {
-        let line = line_res?;
+    let mut buf_reader = BufReader::new(reader);
+    while let Some(line_res) = read_bounded_line(&mut buf_reader, MAX_MCP_LINE_BYTES)? {
+        let line = match line_res {
+            Ok(s) => s,
+            Err(LimitError::TooLong(len)) => {
+                let err_resp = JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id: Value::Null,
+                    result: None,
+                    error: Some(JsonRpcError {
+                        code: -32600,
+                        message: format!(
+                            "Invalid Request: payload ({len} bytes) exceeds {MAX_MCP_LINE_BYTES} byte limit"
+                        ),
+                        data: None,
+                    }),
+                };
+                writeln!(writer, "{}", serde_json::to_string(&err_resp)?)?;
+                writer.flush()?;
+                continue;
+            }
+            Err(LimitError::InvalidUtf8(msg)) => {
+                let err_resp = JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id: Value::Null,
+                    result: None,
+                    error: Some(JsonRpcError {
+                        code: -32700,
+                        message: format!("Parse error: {msg}"),
+                        data: None,
+                    }),
+                };
+                writeln!(writer, "{}", serde_json::to_string(&err_resp)?)?;
+                writer.flush()?;
+                continue;
+            }
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -101,6 +138,52 @@ pub fn serve_stdio(
         writer.flush()?;
     }
     Ok(())
+}
+
+enum LimitError {
+    TooLong(usize),
+    InvalidUtf8(String),
+}
+
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<Option<Result<String, LimitError>>> {
+    let mut buf = Vec::new();
+    let mut total = 0usize;
+    loop {
+        let avail = reader.fill_buf()?;
+        if avail.is_empty() {
+            if total == 0 {
+                return Ok(None);
+            }
+            break;
+        }
+        if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
+            let chunk_len = pos + 1;
+            total = total.saturating_add(chunk_len);
+            if total <= max_bytes {
+                buf.extend_from_slice(&avail[..chunk_len]);
+                reader.consume(chunk_len);
+                break;
+            }
+            reader.consume(chunk_len);
+            return Ok(Some(Err(LimitError::TooLong(total))));
+        }
+        let len = avail.len();
+        total = total.saturating_add(len);
+        if total <= max_bytes {
+            buf.extend_from_slice(avail);
+        }
+        reader.consume(len);
+    }
+    if total > max_bytes {
+        return Ok(Some(Err(LimitError::TooLong(total))));
+    }
+    match String::from_utf8(buf) {
+        Ok(s) => Ok(Some(Ok(s))),
+        Err(e) => Ok(Some(Err(LimitError::InvalidUtf8(e.to_string())))),
+    }
 }
 
 fn handle_request(
@@ -223,12 +306,14 @@ fn dispatch_tool(sandbox: &ProjectSandbox, name: &str, args: &Value) -> Value {
             run_export(sandbox, Path::new(out_dir))
         }
         "makey_estimate" => {
-            let qty = args
-                .get("quantity")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(1)
-                .min(u64::from(u32::MAX)) as u32;
-            run_estimate(sandbox, qty)
+            let raw_qty = args.get("quantity").and_then(|v| v.as_u64()).unwrap_or(1);
+            if !(1..=MAX_MCP_QUANTITY).contains(&raw_qty) {
+                Err(MakeyError::InvalidInput(format!(
+                    "quantity {raw_qty} must be between 1 and {MAX_MCP_QUANTITY}"
+                )))
+            } else {
+                run_estimate(sandbox, raw_qty as u32)
+            }
         }
         "makey_preview" => {
             let printer = args
@@ -243,8 +328,15 @@ fn dispatch_tool(sandbox: &ProjectSandbox, name: &str, args: &Value) -> Value {
                 .get("layer_height_mm")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(0.20);
-            run_preview(sandbox, printer, material, layer)
+            if !layer.is_finite() || !(0.04..=1.0).contains(&layer) {
+                Err(MakeyError::InvalidInput(format!(
+                    "layer_height_mm {layer} must be finite and within 0.04..=1.0 mm"
+                )))
+            } else {
+                run_preview(sandbox, printer, material, layer)
+            }
         }
+        "makey_catalog" => run_catalog(sandbox),
         "makey_sync_cad" => sync_enclosure_report(sandbox),
         "makey_reconstruct" => {
             let cap = args
@@ -386,6 +478,11 @@ fn tool_definitions() -> Vec<Value> {
                 },
                 "additionalProperties": false
             }
+        }),
+        json!({
+            "name": "makey_catalog",
+            "description": "List verified dev-board profiles from embedded catalog and optional sandbox catalog/boards.json.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
         }),
     ]
 }

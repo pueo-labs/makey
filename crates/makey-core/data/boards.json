@@ -1,0 +1,62 @@
+[
+  {
+    "profile_id": "ESP32-C6-DevKitC-1-v1.2",
+    "manufacturer": "Espressif Systems",
+    "module_name": "ESP32-C6-WROOM-1",
+    "length_mm": 51.80,
+    "width_mm": 25.40,
+    "header_pitch_mm": 22.86,
+    "header_pins": 32,
+    "usb_port_count": 2,
+    "supports_usb_midi": false,
+    "doc_url": "https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c6/esp32-c6-devkitc-1/user_guide.html"
+  },
+  {
+    "profile_id": "ESP32-C6-DevKitM-1",
+    "manufacturer": "Espressif Systems",
+    "module_name": "ESP32-C6-MINI-1",
+    "length_mm": 48.26,
+    "width_mm": 25.40,
+    "header_pitch_mm": 22.86,
+    "header_pins": 32,
+    "usb_port_count": 2,
+    "supports_usb_midi": false,
+    "doc_url": "https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c6/esp32-c6-devkitm-1/user_guide.html"
+  },
+  {
+    "profile_id": "ESP32-S3-DevKitC-1",
+    "manufacturer": "Espressif Systems",
+    "module_name": "ESP32-S3-WROOM-1",
+    "length_mm": 62.74,
+    "width_mm": 25.40,
+    "header_pitch_mm": 22.86,
+    "header_pins": 44,
+    "usb_port_count": 2,
+    "supports_usb_midi": true,
+    "doc_url": "https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/hw-reference/esp32s3/user-guide-devkitc-1.html"
+  },
+  {
+    "profile_id": "Raspberry-Pi-Pico-2",
+    "manufacturer": "Raspberry Pi",
+    "module_name": "RP2350",
+    "length_mm": 51.00,
+    "width_mm": 21.00,
+    "header_pitch_mm": 17.78,
+    "header_pins": 40,
+    "usb_port_count": 1,
+    "supports_usb_midi": true,
+    "doc_url": "https://www.raspberrypi.com/documentation/microcontrollers/pico-series.html"
+  },
+  {
+    "profile_id": "Seeed-XIAO-ESP32C6",
+    "manufacturer": "Seeed Studio",
+    "module_name": "ESP32-C6FH4",
+    "length_mm": 21.00,
+    "width_mm": 17.80,
+    "header_pitch_mm": 15.24,
+    "header_pins": 14,
+    "usb_port_count": 1,
+    "supports_usb_midi": false,
+    "doc_url": "https://wiki.seeedstudio.com/xiao_esp32c6_getting_started/"
+  }
+]

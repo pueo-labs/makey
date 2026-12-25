@@ -1,5 +1,10 @@
 use crate::error::{MakeyError, MakeyResult};
 
+/// Maximum S-expression document byte size (32 MiB) to bound memory allocation.
+pub const MAX_SEXPR_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum nested parenthesis depth to prevent stack overflow on hostile inputs.
+pub const MAX_SEXPR_DEPTH: usize = 256;
+
 /// Recursive S-expression node representing KiCad `.kicad_sch` / `.kicad_pcb` trees.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SExpr {
@@ -55,10 +60,28 @@ impl SExpr {
         }
         Some((items[1].as_f64()?, items[2].as_f64()?))
     }
+
+    /// Extracts `(tag x y [angle_deg])`, defaulting `angle_deg` to `0.0`.
+    pub fn triple_xya(&self) -> Option<(f64, f64, f64)> {
+        let items = self.children();
+        if items.len() < 3 {
+            return None;
+        }
+        let x = items[1].as_f64()?;
+        let y = items[2].as_f64()?;
+        let angle = items.get(3).and_then(|v| v.as_f64()).unwrap_or(0.0);
+        Some((x, y, angle))
+    }
 }
 
 /// Parses a KiCad S-expression document into a list of top-level nodes.
 pub fn parse_sexpr_document(input: &str) -> MakeyResult<Vec<SExpr>> {
+    if input.len() > MAX_SEXPR_BYTES {
+        return Err(MakeyError::ParseError(format!(
+            "S-expression document exceeds {} byte limit",
+            MAX_SEXPR_BYTES
+        )));
+    }
     let mut parser = Parser {
         bytes: input.as_bytes(),
         pos: 0,
@@ -66,7 +89,7 @@ pub fn parse_sexpr_document(input: &str) -> MakeyResult<Vec<SExpr>> {
     let mut nodes = Vec::new();
     parser.skip_ws_and_comments();
     while parser.pos < parser.bytes.len() {
-        nodes.push(parser.parse_node()?);
+        nodes.push(parser.parse_node(0)?);
         parser.skip_ws_and_comments();
     }
     if nodes.is_empty() {
@@ -98,7 +121,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_node(&mut self) -> MakeyResult<SExpr> {
+    fn parse_node(&mut self, depth: usize) -> MakeyResult<SExpr> {
         self.skip_ws_and_comments();
         if self.pos >= self.bytes.len() {
             return Err(MakeyError::ParseError(
@@ -106,7 +129,7 @@ impl<'a> Parser<'a> {
             ));
         }
         match self.bytes[self.pos] {
-            b'(' => self.parse_list(),
+            b'(' => self.parse_list(depth),
             b'"' => self.parse_string(),
             b')' => Err(MakeyError::ParseError(format!(
                 "unexpected ')' at byte {}",
@@ -116,7 +139,12 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_list(&mut self) -> MakeyResult<SExpr> {
+    fn parse_list(&mut self, depth: usize) -> MakeyResult<SExpr> {
+        if depth >= MAX_SEXPR_DEPTH {
+            return Err(MakeyError::ParseError(format!(
+                "S-expression nesting exceeds {MAX_SEXPR_DEPTH} levels"
+            )));
+        }
         self.pos += 1; // consume '('
         let mut items = Vec::new();
         loop {
@@ -128,7 +156,7 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 return Ok(SExpr::List(items));
             }
-            items.push(self.parse_node()?);
+            items.push(self.parse_node(depth + 1)?);
         }
     }
 

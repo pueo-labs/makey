@@ -1,7 +1,10 @@
 use clap::{Parser, Subcommand, ValueEnum};
-use makey_core::bench::run_benchmark_suite;
+use makey_core::bench::{
+    AgentRunTranscript, grade_agent_workspace, list_benchmark_tasks_report, run_benchmark_suite,
+};
 use makey_core::bundle::run_export;
 use makey_core::cad::sync_enclosure_report;
+use makey_core::catalog::run_catalog;
 use makey_core::check::run_check;
 use makey_core::doctor::run_doctor;
 use makey_core::estimate::run_estimate;
@@ -33,12 +36,15 @@ struct Cli {
 enum TemplateArg {
     FleetLanternBaseline,
     FleetLanternCarrier,
+    Tier2DeskConsole,
 }
 
 #[derive(Subcommand)]
 enum Commands {
     /// Probe optional external EDA/CAD/slicer tools without installing anything.
     Doctor,
+    /// List verified development board profiles (embedded + optional project catalog/boards.json).
+    Catalog,
     /// Initialize a canonical makey.project.json project from a template.
     Init {
         #[arg(long, value_enum, default_value_t = TemplateArg::FleetLanternBaseline)]
@@ -96,7 +102,7 @@ enum Commands {
     },
     /// Run bounded JSON-RPC stdio MCP server scoped strictly to --project-root.
     Mcp,
-    /// Run the frozen two-tier offline benchmark suite and optionally write a Markdown scorecard.
+    /// Run the frozen two-tier offline benchmark suite, list tasks, or grade an agent workspace.
     Bench {
         #[arg(long, default_value = "makey-deterministic-cli")]
         harness: String,
@@ -104,6 +110,14 @@ enum Commands {
         model: String,
         #[arg(long)]
         out_md: Option<PathBuf>,
+        #[arg(long)]
+        list_tasks: bool,
+        #[arg(long)]
+        grade_task: Option<String>,
+        #[arg(long)]
+        candidate_dir: Option<PathBuf>,
+        #[arg(long)]
+        transcript: Option<PathBuf>,
     },
 }
 
@@ -162,10 +176,15 @@ fn main() -> ExitCode {
 fn execute(cli: &Cli) -> makey_core::error::MakeyResult<EvidenceReport> {
     match &cli.command {
         Commands::Doctor => Ok(run_doctor(&cli.project_root)),
+        Commands::Catalog => {
+            let sandbox = ProjectSandbox::new(&cli.project_root)?;
+            run_catalog(&sandbox)
+        }
         Commands::Init { template, name } => {
             let tpl = match template {
                 TemplateArg::FleetLanternBaseline => ProjectTemplate::FleetLanternBaseline,
                 TemplateArg::FleetLanternCarrier => ProjectTemplate::FleetLanternCarrier,
+                TemplateArg::Tier2DeskConsole => ProjectTemplate::Tier2DeskConsole,
             };
             init_project(&cli.project_root, tpl, name)
         }
@@ -227,9 +246,31 @@ fn execute(cli: &Cli) -> makey_core::error::MakeyResult<EvidenceReport> {
             harness,
             model,
             out_md,
+            list_tasks,
+            grade_task,
+            candidate_dir,
+            transcript,
         } => {
             let sandbox = ProjectSandbox::new(&cli.project_root)?;
-            run_benchmark_suite(&sandbox, harness, model, out_md.as_deref())
+            if *list_tasks {
+                Ok(list_benchmark_tasks_report(&sandbox))
+            } else if let Some(task_id) = grade_task {
+                let cdir = candidate_dir.as_deref().ok_or_else(|| {
+                    makey_core::error::MakeyError::InvalidInput(
+                        "--grade-task requires --candidate-dir <path>".to_string(),
+                    )
+                })?;
+                let parsed_tr: Option<AgentRunTranscript> = match transcript {
+                    Some(tr_path) => {
+                        let bytes = std::fs::read(tr_path)?;
+                        Some(serde_json::from_slice(&bytes)?)
+                    }
+                    None => None,
+                };
+                grade_agent_workspace(&sandbox, task_id, cdir, parsed_tr.as_ref())
+            } else {
+                run_benchmark_suite(&sandbox, harness, model, out_md.as_deref())
+            }
         }
     }
 }

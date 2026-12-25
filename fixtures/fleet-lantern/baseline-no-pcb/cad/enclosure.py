@@ -1,4 +1,6 @@
 """FreeCAD parametric enclosure script for Fleet Lantern (No-PCB Baseline)."""
+import os
+import FreeCAD
 import Part
 
 OUTER_W = 62.00
@@ -14,4 +16,7 @@ cavity = Part.makeBox(
     FreeCAD.Vector(WALL, WALL, WALL),
 )
 body = outer.cut(cavity)
-Part.export([body], "enclosure.step")
+# Cutout: USB_C_UART
+body = body.cut(Part.makeBox(WALL + 1.0, 12.00, 7.00, FreeCAD.Vector(-0.5, 12.00, 6.50)))
+step_out = os.environ.get("MAKEY_STEP_OUT", "enclosure.step")
+Part.export([body], step_out)

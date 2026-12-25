@@ -4,6 +4,7 @@ use crate::sandbox::ProjectSandbox;
 use crate::schema::{
     EvidenceReport, MANIFEST_FILENAME, ProjectManifest, sha256_bytes, sha256_file,
 };
+use crate::temp::validate_safe_identifier;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -38,6 +39,7 @@ pub fn preview_diff(sandbox: &ProjectSandbox, patch: &Value) -> MakeyResult<Evid
     // Ensure the patched object still deserializes cleanly into ProjectManifest.
     let mut candidate: ProjectManifest = serde_json::from_value(after_val.clone())
         .map_err(|e| MakeyError::InvalidInput(format!("patch produces invalid manifest: {e}")))?;
+    validate_safe_identifier(&candidate.project_id)?;
     candidate.revision = current.revision + 1;
     let after_checked = serde_json::to_value(&candidate)?;
 
@@ -85,6 +87,7 @@ pub fn apply_patch(
 
     let mut updated: ProjectManifest = serde_json::from_value(after_val)
         .map_err(|e| MakeyError::InvalidInput(format!("patch produces invalid manifest: {e}")))?;
+    validate_safe_identifier(&updated.project_id)?;
     updated.revision = current.revision + 1;
 
     // Persist snapshot for undo before overwriting manifest.
@@ -135,6 +138,7 @@ pub fn undo_last(sandbox: &ProjectSandbox) -> MakeyResult<EvidenceReport> {
     snapshots.sort();
 
     let latest = snapshots.pop().ok_or(MakeyError::NothingToUndo)?;
+    let latest = sandbox.resolve_existing(&latest)?;
     let prev_bytes = std::fs::read(&latest)?;
     let restored: ProjectManifest = serde_json::from_slice(&prev_bytes)?;
     std::fs::write(&manifest_path, &prev_bytes)?;

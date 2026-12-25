@@ -1,15 +1,20 @@
 use crate::error::{MakeyError, MakeyResult};
 use crate::sandbox::ProjectSandbox;
 use crate::schema::{
-    ConnectorCutout, Diagnostic, EvidenceReport, MechanicalSpec, ProjectManifest, Severity,
-    sha256_file,
+    ButtonOpening, ConnectorCutout, Diagnostic, EvidenceReport, MechanicalSpec, ProjectManifest,
+    Severity, ToolStatus, sha256_file,
 };
+use crate::temp::{sanitize_comment_text, xml_escape};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::Path;
+use std::process::Command;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
+
+const MAX_3MF_MODEL_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_MESH_TRIANGLES: usize = 2_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Triangle {
@@ -147,6 +152,70 @@ pub fn generate_enclosure_triangles(spec: &MechanicalSpec) -> Vec<Triangle> {
     emit_voxel_boundary(&xs, &ys, &zs, &solid)
 }
 
+/// Generates a printable split two-piece enclosure (`base_tray`, `stepped_lid`)
+/// as two independent watertight manifold meshes derived from `MechanicalSpec`.
+pub fn generate_two_piece_enclosure_triangles(
+    spec: &MechanicalSpec,
+) -> (Vec<Triangle>, Vec<Triangle>) {
+    let [w, d, h] = spec.enclosure_outer_mm;
+    let t = spec.wall_thickness_mm;
+    let split_z = (h - t - 2.0).max(t + 4.0).min(h - t - 0.5);
+
+    let xs_b = vec![0.0, t, (w - t).max(t + 0.5), w];
+    let ys_b = vec![0.0, t, (d - t).max(t + 0.5), d];
+    let zs_b = vec![0.0, t, split_z];
+    let mut solid_b = vec![vec![vec![true; 2]; 3]; 3];
+    solid_b[1][1][1] = false;
+    let base_tris = emit_voxel_boundary(&xs_b, &ys_b, &zs_b, &solid_b);
+
+    let lip_inset = t + 0.2;
+    let lip_thick = (t * 0.6).max(1.0);
+    let inner_lip_w = (w - 2.0 * (lip_inset + lip_thick)).max(2.0);
+    let mut xs_l = vec![
+        0.0,
+        lip_inset,
+        lip_inset + lip_thick,
+        (lip_inset + lip_thick + inner_lip_w).min(w - lip_inset),
+        w - lip_inset,
+        w,
+    ];
+    let inner_lip_d = (d - 2.0 * (lip_inset + lip_thick)).max(2.0);
+    let mut ys_l = vec![
+        0.0,
+        lip_inset,
+        lip_inset + lip_thick,
+        (lip_inset + lip_thick + inner_lip_d).min(d - lip_inset),
+        d - lip_inset,
+        d,
+    ];
+    let lid_h = (h - split_z).max(t + 1.0);
+    let zs_l = vec![0.0, lid_h - t, lid_h];
+    dedup_sorted(&mut xs_l);
+    dedup_sorted(&mut ys_l);
+    let nx = xs_l.len().saturating_sub(1);
+    let ny = ys_l.len().saturating_sub(1);
+    let mut solid_l = vec![vec![vec![false; 2]; ny]; nx];
+    for ix in 0..nx {
+        let mx = 0.5 * (xs_l[ix] + xs_l[ix + 1]);
+        for iy in 0..ny {
+            let my = 0.5 * (ys_l[iy] + ys_l[iy + 1]);
+            solid_l[ix][iy][1] = true;
+            let in_lip_ring = mx > lip_inset
+                && mx < (w - lip_inset)
+                && my > lip_inset
+                && my < (d - lip_inset)
+                && !(mx > (lip_inset + lip_thick)
+                    && mx < (w - lip_inset - lip_thick)
+                    && my > (lip_inset + lip_thick)
+                    && my < (d - lip_inset - lip_thick));
+            solid_l[ix][iy][0] = in_lip_ring;
+        }
+    }
+    let lid_tris = emit_voxel_boundary(&xs_l, &ys_l, &zs_l, &solid_l);
+
+    (base_tris, lid_tris)
+}
+
 pub fn emit_voxel_boundary(
     xs: &[f64],
     ys: &[f64],
@@ -168,7 +237,6 @@ pub fn emit_voxel_boundary(
                 }
                 let (z0, z1) = (zs[iz], zs[iz + 1]);
 
-                // -X
                 if ix == 0 || !solid[ix - 1][iy][iz] {
                     push_quad(
                         &mut tris,
@@ -178,7 +246,6 @@ pub fn emit_voxel_boundary(
                         [x0, y1, z0],
                     );
                 }
-                // +X
                 if ix + 1 == nx || !solid[ix + 1][iy][iz] {
                     push_quad(
                         &mut tris,
@@ -188,7 +255,6 @@ pub fn emit_voxel_boundary(
                         [x1, y0, z1],
                     );
                 }
-                // -Y
                 if iy == 0 || !solid[ix][iy - 1][iz] {
                     push_quad(
                         &mut tris,
@@ -198,7 +264,6 @@ pub fn emit_voxel_boundary(
                         [x0, y0, z1],
                     );
                 }
-                // +Y
                 if iy + 1 == ny || !solid[ix][iy + 1][iz] {
                     push_quad(
                         &mut tris,
@@ -208,7 +273,6 @@ pub fn emit_voxel_boundary(
                         [x1, y1, z0],
                     );
                 }
-                // -Z
                 if iz == 0 || !solid[ix][iy][iz - 1] {
                     push_quad(
                         &mut tris,
@@ -218,7 +282,6 @@ pub fn emit_voxel_boundary(
                         [x1, y0, z0],
                     );
                 }
-                // +Z
                 if iz + 1 == nz || !solid[ix][iy][iz + 1] {
                     push_quad(
                         &mut tris,
@@ -253,7 +316,8 @@ fn dedup_sorted(vals: &mut Vec<f64>) {
 /// Formats triangles as deterministic ASCII STL with LF line endings.
 pub fn format_ascii_stl(name: &str, tris: &[Triangle]) -> String {
     use std::fmt::Write;
-    let mut out = format!("solid {name}\n");
+    let safe_name = sanitize_comment_text(name).replace(' ', "_");
+    let mut out = format!("solid {safe_name}\n");
     for t in tris {
         let n = tri_normal(t);
         let _ = writeln!(out, "  facet normal {:.6} {:.6} {:.6}", n[0], n[1], n[2]);
@@ -263,7 +327,7 @@ pub fn format_ascii_stl(name: &str, tris: &[Triangle]) -> String {
         }
         out.push_str("    endloop\n  endfacet\n");
     }
-    let _ = writeln!(out, "endsolid {name}");
+    let _ = writeln!(out, "endsolid {safe_name}");
     out
 }
 
@@ -295,7 +359,7 @@ pub fn build_3mf_bytes(name: &str, tris: &[Triangle]) -> MakeyResult<Vec<u8>> {
     let mut model_xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n  <metadata name=\"Title\">",
     );
-    model_xml.push_str(name);
+    model_xml.push_str(&xml_escape(name));
     model_xml.push_str("</metadata>\n  <resources>\n    <object id=\"1\" type=\"model\">\n      <mesh>\n        <vertices>\n");
     for v in &verts {
         let _ = writeln!(
@@ -413,20 +477,24 @@ pub fn sync_enclosure_artifacts(
 /// Generates editable OpenSCAD parametric enclosure source matching `MechanicalSpec`.
 pub fn format_openscad_enclosure(project_name: &str, spec: &MechanicalSpec) -> String {
     use std::fmt::Write;
+    let safe_name = sanitize_comment_text(project_name);
     let [w, d, h] = spec.enclosure_outer_mm;
     let t = spec.wall_thickness_mm;
+    let split_z = (h - t - 2.0).max(t + 4.0).min(h - t - 0.5);
     let mut s = format!(
-        "// Parametric enclosure for {project_name}\n// Generated from makey.project.json; preserve user edits via diff/apply.\nouter_w = {w:.2};\nouter_d = {d:.2};\nouter_h = {h:.2};\nwall = {t:.2};\n\ndifference() {{\n  cube([outer_w, outer_d, outer_h]);\n  translate([wall, wall, wall])\n    cube([outer_w - 2*wall, outer_d - 2*wall, outer_h - 2*wall]);\n"
+        "// Parametric enclosure for {safe_name}\n// Generated from makey.project.json; preserve user edits via diff/apply.\npart = \"assembly\"; // \"assembly\" | \"base\" | \"lid\"\nouter_w = {w:.2};\nouter_d = {d:.2};\nouter_h = {h:.2};\nwall = {t:.2};\nsplit_z = {split_z:.2};\n\nmodule enclosure_shell() {{\n  difference() {{\n    cube([outer_w, outer_d, outer_h]);\n    translate([wall, wall, wall])\n      cube([outer_w - 2*wall, outer_d - 2*wall, outer_h - 2*wall]);\n"
     );
     for c in &spec.connector_cutouts {
         let [cx, cy, cz] = c.cutout_center_mm;
         let [cw, ch] = c.cutout_size_mm;
-        let _ = writeln!(s, "  // Cutout: {} ({})", c.name, c.face);
+        let cname = sanitize_comment_text(&c.name);
+        let cface = sanitize_comment_text(&c.face);
+        let _ = writeln!(s, "    // Cutout: {cname} ({cface})");
         match c.face.as_str() {
             "front_x_min" => {
                 let _ = writeln!(
                     s,
-                    "  translate([-0.5, {:.2}, {:.2}]) cube([wall + 1.0, {:.2}, {:.2}]);",
+                    "    translate([-0.5, {:.2}, {:.2}]) cube([wall + 1.0, {:.2}, {:.2}]);",
                     cy - cw * 0.5,
                     cz - ch * 0.5,
                     cw,
@@ -436,8 +504,28 @@ pub fn format_openscad_enclosure(project_name: &str, spec: &MechanicalSpec) -> S
             "back_x_max" => {
                 let _ = writeln!(
                     s,
-                    "  translate([outer_w - wall - 0.5, {:.2}, {:.2}]) cube([wall + 1.0, {:.2}, {:.2}]);",
+                    "    translate([outer_w - wall - 0.5, {:.2}, {:.2}]) cube([wall + 1.0, {:.2}, {:.2}]);",
                     cy - cw * 0.5,
+                    cz - ch * 0.5,
+                    cw,
+                    ch
+                );
+            }
+            "left_y_min" => {
+                let _ = writeln!(
+                    s,
+                    "    translate([{:.2}, -0.5, {:.2}]) cube([{:.2}, wall + 1.0, {:.2}]);",
+                    cx - cw * 0.5,
+                    cz - ch * 0.5,
+                    cw,
+                    ch
+                );
+            }
+            "right_y_max" => {
+                let _ = writeln!(
+                    s,
+                    "    translate([{:.2}, outer_d - wall - 0.5, {:.2}]) cube([{:.2}, wall + 1.0, {:.2}]);",
+                    cx - cw * 0.5,
                     cz - ch * 0.5,
                     cw,
                     ch
@@ -446,7 +534,7 @@ pub fn format_openscad_enclosure(project_name: &str, spec: &MechanicalSpec) -> S
             "top_z_max" => {
                 let _ = writeln!(
                     s,
-                    "  translate([{:.2}, {:.2}, outer_h - wall - 0.5]) cube([{:.2}, {:.2}, wall + 1.0]);",
+                    "    translate([{:.2}, {:.2}, outer_h - wall - 0.5]) cube([{:.2}, {:.2}, wall + 1.0]);",
                     cx - cw * 0.5,
                     cy - ch * 0.5,
                     cw,
@@ -457,23 +545,140 @@ pub fn format_openscad_enclosure(project_name: &str, spec: &MechanicalSpec) -> S
         }
     }
     for b in &spec.button_openings {
+        let bname = sanitize_comment_text(&b.name);
         let _ = writeln!(
             s,
-            "  // Button: {}\n  translate([{:.2}, {:.2}, outer_h - wall - 0.5]) cylinder(d={:.2}, h=wall + 1.0, $fn=32);",
-            b.name, b.center_mm[0], b.center_mm[1], b.diameter_mm
+            "    // Button: {bname}\n    translate([{:.2}, {:.2}, outer_h - wall - 0.5]) cylinder(d={:.2}, h=wall + 1.0, $fn=32);",
+            b.center_mm[0], b.center_mm[1], b.diameter_mm
         );
     }
-    s.push_str("}\n");
+    s.push_str("  }\n}\n\n");
+    if !spec.mounting_bosses.is_empty() {
+        s.push_str("module mounting_bosses() {\n");
+        for boss in &spec.mounting_bosses {
+            let bname = sanitize_comment_text(&boss.name);
+            let _ = writeln!(
+                s,
+                "  // Boss: {bname}\n  translate([{:.2}, {:.2}, wall]) difference() {{\n    cylinder(d={:.2}, h=4.0, $fn=24);\n    cylinder(d={:.2}, h=4.5, $fn=24);\n  }}",
+                boss.center_mm[0],
+                boss.center_mm[1],
+                boss.bore_diameter_mm + 2.4,
+                boss.bore_diameter_mm
+            );
+        }
+        s.push_str("}\n\n");
+    }
+    s.push_str("if (part == \"assembly\") {\n  enclosure_shell();\n");
+    if !spec.mounting_bosses.is_empty() {
+        s.push_str("  mounting_bosses();\n");
+    }
+    s.push_str("} else if (part == \"base\") {\n  intersection() {\n    enclosure_shell();\n    cube([outer_w, outer_d, split_z]);\n  }\n");
+    if !spec.mounting_bosses.is_empty() {
+        s.push_str("  mounting_bosses();\n");
+    }
+    s.push_str("} else if (part == \"lid\") {\n  intersection() {\n    enclosure_shell();\n    translate([0, 0, split_z]) cube([outer_w, outer_d, outer_h - split_z]);\n  }\n}\n");
     s
 }
 
 /// Generates editable FreeCAD headless Python script producing STEP/STL.
 pub fn format_freecad_script(project_name: &str, spec: &MechanicalSpec) -> String {
+    use std::fmt::Write;
+    let safe_name = sanitize_comment_text(project_name);
     let [w, d, h] = spec.enclosure_outer_mm;
     let t = spec.wall_thickness_mm;
-    format!(
-        "\"\"\"FreeCAD parametric enclosure script for {project_name}.\"\"\"\nimport Part\n\nOUTER_W = {w:.2}\nOUTER_D = {d:.2}\nOUTER_H = {h:.2}\nWALL = {t:.2}\n\nouter = Part.makeBox(OUTER_W, OUTER_D, OUTER_H)\ncavity = Part.makeBox(\n    OUTER_W - 2 * WALL,\n    OUTER_D - 2 * WALL,\n    OUTER_H - 2 * WALL,\n    FreeCAD.Vector(WALL, WALL, WALL),\n)\nbody = outer.cut(cavity)\nPart.export([body], \"enclosure.step\")\n"
-    )
+    let mut s = format!(
+        "\"\"\"FreeCAD parametric enclosure script for {safe_name}.\"\"\"\nimport os\nimport FreeCAD\nimport Part\n\nOUTER_W = {w:.2}\nOUTER_D = {d:.2}\nOUTER_H = {h:.2}\nWALL = {t:.2}\n\nouter = Part.makeBox(OUTER_W, OUTER_D, OUTER_H)\ncavity = Part.makeBox(\n    OUTER_W - 2 * WALL,\n    OUTER_D - 2 * WALL,\n    OUTER_H - 2 * WALL,\n    FreeCAD.Vector(WALL, WALL, WALL),\n)\nbody = outer.cut(cavity)\n"
+    );
+    for c in &spec.connector_cutouts {
+        let [cx, cy, cz] = c.cutout_center_mm;
+        let [cw, ch] = c.cutout_size_mm;
+        let cname = sanitize_comment_text(&c.name);
+        let _ = writeln!(s, "# Cutout: {cname}");
+        match c.face.as_str() {
+            "front_x_min" => {
+                let _ = writeln!(
+                    s,
+                    "body = body.cut(Part.makeBox(WALL + 1.0, {cw:.2}, {ch:.2}, FreeCAD.Vector(-0.5, {:.2}, {:.2})))",
+                    cy - cw * 0.5,
+                    cz - ch * 0.5
+                );
+            }
+            "back_x_max" => {
+                let _ = writeln!(
+                    s,
+                    "body = body.cut(Part.makeBox(WALL + 1.0, {cw:.2}, {ch:.2}, FreeCAD.Vector(OUTER_W - WALL - 0.5, {:.2}, {:.2})))",
+                    cy - cw * 0.5,
+                    cz - ch * 0.5
+                );
+            }
+            "left_y_min" => {
+                let _ = writeln!(
+                    s,
+                    "body = body.cut(Part.makeBox({cw:.2}, WALL + 1.0, {ch:.2}, FreeCAD.Vector({:.2}, -0.5, {:.2})))",
+                    cx - cw * 0.5,
+                    cz - ch * 0.5
+                );
+            }
+            "right_y_max" => {
+                let _ = writeln!(
+                    s,
+                    "body = body.cut(Part.makeBox({cw:.2}, WALL + 1.0, {ch:.2}, FreeCAD.Vector({:.2}, OUTER_D - WALL - 0.5, {:.2})))",
+                    cx - cw * 0.5,
+                    cz - ch * 0.5
+                );
+            }
+            "top_z_max" => {
+                let _ = writeln!(
+                    s,
+                    "body = body.cut(Part.makeBox({cw:.2}, {ch:.2}, WALL + 1.0, FreeCAD.Vector({:.2}, {:.2}, OUTER_H - WALL - 0.5)))",
+                    cx - cw * 0.5,
+                    cy - ch * 0.5
+                );
+            }
+            _ => {}
+        }
+    }
+    for b in &spec.button_openings {
+        let bname = sanitize_comment_text(&b.name);
+        let _ = writeln!(
+            s,
+            "# Button: {bname}\nbody = body.cut(Part.makeCylinder({:.2}, WALL + 1.0, FreeCAD.Vector({:.2}, {:.2}, OUTER_H - WALL - 0.5)))",
+            b.diameter_mm * 0.5,
+            b.center_mm[0],
+            b.center_mm[1]
+        );
+    }
+    s.push_str("step_out = os.environ.get(\"MAKEY_STEP_OUT\", \"enclosure.step\")\nPart.export([body], step_out)\n");
+    s
+}
+
+/// Optional external FreeCADCmd STEP export helper.
+pub fn try_export_freecad_step(
+    script_path: &Path,
+    step_out: &Path,
+    tools: &BTreeMap<String, ToolStatus>,
+) -> Result<bool, String> {
+    let Some(fc) = tools.get("freecadcmd") else {
+        return Ok(false);
+    };
+    if !fc.installed {
+        return Ok(false);
+    }
+    let bin = fc.binary_path.as_deref().unwrap_or("FreeCADCmd");
+    let out = Command::new(bin)
+        .arg(script_path)
+        .env("MAKEY_STEP_OUT", step_out)
+        .output()
+        .map_err(|e| format!("FreeCADCmd invocation failed: {e}"))?;
+    if out.status.success() && step_out.exists() {
+        Ok(true)
+    } else {
+        Err(format!(
+            "FreeCADCmd exited {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
 }
 
 /// Parses an ASCII or Binary STL file or 3MF archive into triangles + stats.
@@ -517,10 +722,16 @@ fn parse_ascii_stl(s: &str) -> MakeyResult<Vec<Triangle>> {
             let nums: Vec<f64> = rest
                 .split_whitespace()
                 .filter_map(|t| t.parse::<f64>().ok())
+                .filter(|v| v.is_finite())
                 .collect();
             if nums.len() == 3 {
                 verts.push([nums[0], nums[1], nums[2]]);
                 if verts.len() == 3 {
+                    if tris.len() >= MAX_MESH_TRIANGLES {
+                        return Err(MakeyError::ParseError(format!(
+                            "ASCII STL exceeds {MAX_MESH_TRIANGLES} triangles limit"
+                        )));
+                    }
                     tris.push(Triangle {
                         v: [verts[0], verts[1], verts[2]],
                     });
@@ -542,7 +753,15 @@ fn parse_binary_stl(bytes: &[u8]) -> MakeyResult<Vec<Triangle>> {
         return Err(MakeyError::ParseError("binary STL truncated".to_string()));
     }
     let count = u32::from_le_bytes(bytes[80..84].try_into().unwrap()) as usize;
-    let expected = 84 + count * 50;
+    if count > MAX_MESH_TRIANGLES {
+        return Err(MakeyError::ParseError(format!(
+            "binary STL triangle count {count} exceeds limit {MAX_MESH_TRIANGLES}"
+        )));
+    }
+    let expected = count
+        .checked_mul(50)
+        .and_then(|n| n.checked_add(84))
+        .ok_or_else(|| MakeyError::ParseError("binary STL size overflow".to_string()))?;
     if bytes.len() < expected {
         return Err(MakeyError::ParseError(
             "binary STL shorter than declared triangle count".to_string(),
@@ -571,11 +790,22 @@ fn parse_3mf_bytes(bytes: &[u8]) -> MakeyResult<Vec<Triangle>> {
     let mut model_xml = String::new();
     let mut found = false;
     for i in 0..archive.len() {
-        let mut f = archive
+        let f = archive
             .by_index(i)
             .map_err(|e| MakeyError::ParseError(format!("3MF entry error: {e}")))?;
         if f.name().ends_with(".model") {
-            f.read_to_string(&mut model_xml)?;
+            if f.size() > MAX_3MF_MODEL_BYTES {
+                return Err(MakeyError::ParseError(format!(
+                    "3MF model entry exceeds {MAX_3MF_MODEL_BYTES} byte limit"
+                )));
+            }
+            let mut limited = f.take(MAX_3MF_MODEL_BYTES + 1);
+            limited.read_to_string(&mut model_xml)?;
+            if model_xml.len() as u64 > MAX_3MF_MODEL_BYTES {
+                return Err(MakeyError::ParseError(format!(
+                    "decompressed 3MF model exceeds {MAX_3MF_MODEL_BYTES} byte limit"
+                )));
+            }
             found = true;
             break;
         }
@@ -589,9 +819,15 @@ fn parse_3mf_bytes(bytes: &[u8]) -> MakeyResult<Vec<Triangle>> {
     for tag in model_xml.split('<') {
         if tag.starts_with("vertex ") {
             if let (Some(x), Some(y), Some(z)) = (
-                xml_attr(tag, "x").and_then(|s| s.parse::<f64>().ok()),
-                xml_attr(tag, "y").and_then(|s| s.parse::<f64>().ok()),
-                xml_attr(tag, "z").and_then(|s| s.parse::<f64>().ok()),
+                xml_attr(tag, "x")
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|v| v.is_finite()),
+                xml_attr(tag, "y")
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|v| v.is_finite()),
+                xml_attr(tag, "z")
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|v| v.is_finite()),
             ) {
                 verts.push([x, y, z]);
             }
@@ -605,6 +841,11 @@ fn parse_3mf_bytes(bytes: &[u8]) -> MakeyResult<Vec<Triangle>> {
             && v2 < verts.len()
             && v3 < verts.len()
         {
+            if tris.len() >= MAX_MESH_TRIANGLES {
+                return Err(MakeyError::ParseError(format!(
+                    "3MF triangle count exceeds {MAX_MESH_TRIANGLES} limit"
+                )));
+            }
             tris.push(Triangle {
                 v: [verts[v1], verts[v2], verts[v3]],
             });
@@ -707,6 +948,32 @@ pub fn verify_cad(
     let t = spec.wall_thickness_mm;
     let margin = spec.clearance_margin_mm;
 
+    let dims_valid = [bw, bd, bh, ow, od, oh, t]
+        .iter()
+        .all(|v| v.is_finite() && *v > 0.0)
+        && margin.is_finite()
+        && margin >= 0.0
+        && spec.print_tolerance_mm.is_finite()
+        && spec.print_tolerance_mm >= 0.0
+        && spec.cnc_tolerance_mm.is_finite()
+        && spec.cnc_tolerance_mm >= 0.0;
+    if !dims_valid {
+        report.push_diag(Diagnostic {
+            severity: Severity::Error,
+            code: "CAD_INVALID_DIMENSION".to_string(),
+            design_object: "mechanical".to_string(),
+            message: "Mechanical specification contains non-finite, negative, or zero dimensions."
+                .to_string(),
+            evidence: format!(
+                "board={:?} outer={:?} wall={}",
+                spec.board_bbox_mm, spec.enclosure_outer_mm, t
+            ),
+            remediation: "Provide strictly positive finite dimensions and non-negative margins."
+                .to_string(),
+        });
+        return Ok(None);
+    }
+
     if t < 1.2 {
         report.push_diag(Diagnostic {
             severity: Severity::Error,
@@ -788,7 +1055,6 @@ pub fn verify_cad(
         }
     }
 
-    // Parse & verify STL and/or 3MF mesh files if declared.
     let mut parsed_primary: Option<ParsedMesh> = None;
     for rel in [
         &manifest.artifacts.enclosure_stl,
@@ -835,9 +1101,14 @@ pub fn verify_cad(
         }
     }
 
-    // Verify cutout specs AND ray-cast against actual parsed mesh triangles!
     for cutout in &spec.connector_cutouts {
         verify_cutout_clearance(cutout, spec, parsed_primary.as_ref(), report);
+    }
+
+    if let Some(m) = parsed_primary.as_ref() {
+        for btn in &spec.button_openings {
+            verify_button_mesh_clearance(btn, spec, m, report);
+        }
     }
 
     Ok(parsed_primary.map(|m| m.stats))
@@ -854,10 +1125,11 @@ fn verify_cutout_clearance(
     let [cw, ch] = cutout.cutout_size_mm;
     let [rw, rh] = cutout.required_plug_clearance_mm;
 
-    let (u_err, v_err) = match cutout.face.as_str() {
-        "front_x_min" | "back_x_max" => ((py - cy).abs(), (pz - cz).abs()),
-        "left_y_min" | "right_y_max" => ((px - cx).abs(), (pz - cz).abs()),
-        _ => ((px - cx).abs(), (py - cy).abs()),
+    let (u_err, v_err, u_port, v_port) = match cutout.face.as_str() {
+        "front_x_min" | "back_x_max" => ((py - cy).abs(), (pz - cz).abs(), py, pz),
+        "left_y_min" | "right_y_max" => ((px - cx).abs(), (pz - cz).abs(), px, pz),
+        "top_z_max" => ((px - cx).abs(), (py - cy).abs(), px, py),
+        _ => ((px - cx).abs(), (py - cy).abs(), px, py),
     };
     let half_slack_u = (cw - rw) * 0.5 - spec.print_tolerance_mm;
     let half_slack_v = (ch - rh) * 0.5 - spec.print_tolerance_mm;
@@ -877,23 +1149,27 @@ fn verify_cutout_clearance(
         return;
     }
 
-    // Ray-cast through the actual parsed STL/3MF mesh along the port corridor!
-    if let Some(m) = mesh
-        && cutout.face == "front_x_min"
-    {
+    if let Some(m) = mesh {
         let wall = spec.wall_thickness_mm;
-        let samples_y = [py - rw * 0.35, py, py + rw * 0.35];
-        let samples_z = [pz - rh * 0.35, pz, pz + rh * 0.35];
-        for &sy in &samples_y {
-            for &sz in &samples_z {
-                if ray_hits_x_wall(&m.triangles, sy, sz, wall) {
+        let samples_u = [u_port - rw * 0.35, u_port, u_port + rw * 0.35];
+        let samples_v = [v_port - rh * 0.35, v_port, v_port + rh * 0.35];
+        for &su in &samples_u {
+            for &sv in &samples_v {
+                if ray_hits_face_wall(
+                    &m.triangles,
+                    &cutout.face,
+                    su,
+                    sv,
+                    spec.enclosure_outer_mm,
+                    wall,
+                ) {
                     report.push_diag(Diagnostic {
                         severity: Severity::Error,
                         code: "CAD_PORT_OBSTRUCTED".to_string(),
                         design_object: cutout.name.clone(),
                         message: format!(
-                            "Parsed 3D mesh obstructs port '{}' ray at y={sy:.2}, z={sz:.2} mm.",
-                            cutout.name
+                            "Parsed 3D mesh obstructs port '{}' ({}) ray at ({su:.2}, {sv:.2}) mm.",
+                            cutout.name, cutout.face
                         ),
                         evidence: "STL/3MF wall triangle intersects plug corridor".to_string(),
                         remediation: "Re-export STL/3MF after fixing port cutout alignment."
@@ -906,9 +1182,63 @@ fn verify_cutout_clearance(
     }
 }
 
-fn ray_hits_x_wall(tris: &[Triangle], y: f64, z: f64, wall: f64) -> bool {
-    let origin = [-1.0, y, z];
-    let dir = [1.0, 0.0, 0.0];
+fn verify_button_mesh_clearance(
+    btn: &ButtonOpening,
+    spec: &MechanicalSpec,
+    mesh: &ParsedMesh,
+    report: &mut EvidenceReport,
+) {
+    let r = (btn.diameter_mm * 0.5).max(0.5);
+    let offset = r * 0.45;
+    let samples = [
+        (btn.center_mm[0], btn.center_mm[1]),
+        (btn.center_mm[0] - offset, btn.center_mm[1]),
+        (btn.center_mm[0] + offset, btn.center_mm[1]),
+        (btn.center_mm[0], btn.center_mm[1] - offset),
+        (btn.center_mm[0], btn.center_mm[1] + offset),
+    ];
+    for &(sx, sy) in &samples {
+        if ray_hits_face_wall(
+            &mesh.triangles,
+            "top_z_max",
+            sx,
+            sy,
+            spec.enclosure_outer_mm,
+            spec.wall_thickness_mm,
+        ) {
+            report.push_diag(Diagnostic {
+                severity: Severity::Error,
+                code: "CAD_BUTTON_OBSTRUCTED".to_string(),
+                design_object: btn.name.clone(),
+                message: format!(
+                    "Parsed 3D mesh obstructs button aperture '{}' at ({sx:.2}, {sy:.2}) mm.",
+                    btn.name
+                ),
+                evidence: "top wall triangle intersects button corridor".to_string(),
+                remediation: "Regenerate enclosure STL/3MF with matching button opening."
+                    .to_string(),
+            });
+            return;
+        }
+    }
+}
+
+fn ray_hits_face_wall(
+    tris: &[Triangle],
+    face: &str,
+    u: f64,
+    v: f64,
+    outer: [f64; 3],
+    wall: f64,
+) -> bool {
+    let (origin, dir) = match face {
+        "front_x_min" => ([-1.0, u, v], [1.0, 0.0, 0.0]),
+        "back_x_max" => ([outer[0] + 1.0, u, v], [-1.0, 0.0, 0.0]),
+        "left_y_min" => ([u, -1.0, v], [0.0, 1.0, 0.0]),
+        "right_y_max" => ([u, outer[1] + 1.0, v], [0.0, -1.0, 0.0]),
+        "top_z_max" => ([u, v, outer[2] + 1.0], [0.0, 0.0, -1.0]),
+        _ => return false,
+    };
     for tri in tris {
         if let Some(t) = ray_triangle_intersect(origin, dir, tri)
             && t > 0.5
@@ -1021,5 +1351,21 @@ mod tests {
         let stats_3mf = compute_mesh_stats(&parsed_3mf);
         assert!(stats_3mf.manifold_edges_ok);
         assert_eq!(stats_stl.triangle_count, stats_3mf.triangle_count);
+
+        let (base, lid) = generate_two_piece_enclosure_triangles(&spec);
+        let base_stats = compute_mesh_stats(&base);
+        let lid_stats = compute_mesh_stats(&lid);
+        assert!(
+            base_stats.manifold_edges_ok,
+            "base non-manifold: {:?}",
+            base_stats
+        );
+        assert!(
+            lid_stats.manifold_edges_ok,
+            "lid non-manifold: {:?}",
+            lid_stats
+        );
+        assert!(base_stats.signed_volume_mm3 > 1000.0);
+        assert!(lid_stats.signed_volume_mm3 > 1000.0);
     }
 }

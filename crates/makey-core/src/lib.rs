@@ -1,6 +1,7 @@
 pub mod bench;
 pub mod bundle;
 pub mod cad;
+pub mod catalog;
 pub mod check;
 pub mod doctor;
 pub mod eda;
@@ -15,3 +16,4 @@ pub mod sandbox;
 pub mod schema;
 pub mod sexpr;
 pub mod slicer;
+pub mod temp;
