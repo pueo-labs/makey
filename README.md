@@ -36,7 +36,7 @@ cargo run -q -p makey-cli -- --project-root fixtures/fleet-lantern/custom-carrie
 
 ## Documentation & Key Artifacts
 
-- [Roadmap](ROADMAP.md) — Milestone progress (M0–M4) and open issue alignment (`#1`–`#6`)
+- [Roadmap](ROADMAP.md) — Milestone progress (M0–M4) and issue alignment (`#2`, `#3`, `#4` closed; `#1`, `#5`, `#6` open)
 - [Architecture](docs/architecture.md) — Project manifest, CLI/MCP surfaces, sandbox, and evidence contract
 - [Tooling Evaluation (Issue #3)](docs/tooling-evaluation.md) — Comparison of KiCad CLI/IPC, Seeed KiCad MCP, `circuit-synth`, `atopile`, `CircuitForge`, FreeCAD, OpenSCAD, `build123d`, and Bambu Studio
 - [ADR-0001](docs/adr/0001-core-stack-and-evidence-contract.md) — Core Rust workspace, revision ledger, and GPL/AGPL boundary
