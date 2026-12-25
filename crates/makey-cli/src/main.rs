@@ -1,4 +1,5 @@
 use clap::{Parser, Subcommand, ValueEnum};
+use makey_core::bench::run_benchmark_suite;
 use makey_core::bundle::run_export;
 use makey_core::cad::sync_enclosure_report;
 use makey_core::check::run_check;
@@ -95,6 +96,15 @@ enum Commands {
     },
     /// Run bounded JSON-RPC stdio MCP server scoped strictly to --project-root.
     Mcp,
+    /// Run the frozen two-tier offline benchmark suite and optionally write a Markdown scorecard.
+    Bench {
+        #[arg(long, default_value = "makey-deterministic-cli")]
+        harness: String,
+        #[arg(long, default_value = "human-authored-deterministic-baseline")]
+        model: String,
+        #[arg(long)]
+        out_md: Option<PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -213,6 +223,14 @@ fn execute(cli: &Cli) -> makey_core::error::MakeyResult<EvidenceReport> {
             run_reconstruct(&sandbox, capture, out)
         }
         Commands::Mcp => unreachable!("handled directly in main"),
+        Commands::Bench {
+            harness,
+            model,
+            out_md,
+        } => {
+            let sandbox = ProjectSandbox::new(&cli.project_root)?;
+            run_benchmark_suite(&sandbox, harness, model, out_md.as_deref())
+        }
     }
 }
 

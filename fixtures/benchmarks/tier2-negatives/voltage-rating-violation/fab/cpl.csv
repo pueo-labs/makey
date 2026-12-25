@@ -1,0 +1,12 @@
+Ref,Val,Package,PosX,PosY,Rot,Side
+U1,ESP32-S3-DevKitC-1-N8R2,Espressif:ESP32-S3-DevKitC-1,4.0,4.0,0.0,top
+DISP1,SSD1306,Display:OLED_I2C_128x64_0.96in,22.0,10.0,0.0,top
+SW1,EC11E15244G1,Rotary_Encoder:RotaryEncoder_Alps_EC11E-Switch_Vertical_H20mm,32.0,16.0,0.0,top
+D1,GREEN,LED_SMD:LED_0805_2012Metric,46.0,18.0,0.0,top
+D2,AMBER,LED_SMD:LED_0805_2012Metric,48.0,20.0,0.0,top
+D3,BLUE,LED_SMD:LED_0805_2012Metric,48.0,12.0,0.0,top
+R1,470R,Resistor_SMD:R_0805_2012Metric,38.0,18.0,0.0,top
+R2,470R,Resistor_SMD:R_0805_2012Metric,38.0,20.0,0.0,top
+R3,470R,Resistor_SMD:R_0805_2012Metric,38.0,12.0,0.0,top
+C1,10uF,Capacitor_SMD:C_0805_2012Metric,12.0,13.0,0.0,top
+J1,DEBUG_HDR,Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical,50.0,10.0,0.0,top

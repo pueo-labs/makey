@@ -1,0 +1,391 @@
+{
+  "schema_version": "1.0.0",
+  "project_id": "tier2-desk-console",
+  "name": "Modular Desk Console (Tier 2 Benchmark)",
+  "description": "ESP32-S3-DevKitC-1 desk console with SSD1306 0.96-inch I2C OLED display, EC11 rotary encoder with push switch, 3 status LEDs, exposed UART debug header, custom carrier PCB, and two-piece enclosure.",
+  "revision": 1,
+  "units": "mm",
+  "safety_class": "low_voltage_non_safety_critical",
+  "selected_architecture": "custom_carrier_console",
+  "architectures": [
+    {
+      "id": "breadboard_jumper_baseline",
+      "title": "Off-the-shelf ESP32-S3-DevKitC-1 + jumper-wired OLED + breadboard EC11",
+      "custom_pcb": false,
+      "estimated_unit_cost_usd": 18.90,
+      "part_count": 4,
+      "assembly_complexity": "fragile_jumper_wiring",
+      "turnaround_days_range": [1, 2],
+      "justification": "Useful for initial firmware/USB-OTG enumeration smoke test, unsuitable for daily desk mechanical torque on rotary encoder."
+    },
+    {
+      "id": "custom_carrier_console",
+      "title": "ESP32-S3-DevKitC-1 custom carrier PCB + panel-mounted OLED/EC11 + two-piece enclosure",
+      "custom_pcb": true,
+      "estimated_unit_cost_usd": 31.20,
+      "part_count": 11,
+      "assembly_complexity": "mixed_tht_modules_plus_0805",
+      "turnaround_days_range": [7, 14],
+      "justification": "Justified by mechanical rotary encoder torque, fixed OLED viewing alignment, 3 LED indicators, and deterministic pin routing for USB-OTG capable ESP32-S3."
+    }
+  ],
+  "requirements": [
+    {
+      "id": "T2-REQ-01",
+      "summary": "Select ESP32-S3-DevKitC-1 with real USB-OTG port (compatible with TinyUSB MIDI or serial control).",
+      "verification_method": "board_profile_and_firmware_check"
+    },
+    {
+      "id": "T2-REQ-02",
+      "summary": "Independent continuity on I2C OLED bus, EC11 quadrature/switch, 3 LED channels, debug header, and power rails.",
+      "verification_method": "eda_full_check"
+    },
+    {
+      "id": "T2-REQ-03",
+      "summary": "Two-piece enclosure clearance with OLED bezel window, rotary shaft aperture, USB-C OTG clearance, and RF keepout.",
+      "verification_method": "cad_mesh_and_clearance_check"
+    }
+  ],
+  "board_profile": "ESP32-S3-DevKitC-1",
+  "parts": [
+    {
+      "ref_des": "U1",
+      "mpn": "ESP32-S3-DevKitC-1-N8R2",
+      "manufacturer": "Espressif Systems",
+      "datasheet_url": "https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/hw-reference/esp32s3/user-guide-devkitc-1.html",
+      "datasheet_revision": "v1.1",
+      "datasheet_date": "2024-04-01",
+      "voltage_rating_v": 5.5,
+      "max_current_ma": 320.0,
+      "footprint": "Espressif:ESP32-S3-DevKitC-1",
+      "quantity": 1,
+      "min_order_qty": 1,
+      "unit_cost_usd": 11.20,
+      "notes": "62.74 x 25.40 mm, WROOM-1, supports USB-OTG MIDI"
+    },
+    {
+      "ref_des": "DISP1",
+      "mpn": "SSD1306-096-I2C-4P",
+      "manufacturer": "Solomon Systech / Module",
+      "datasheet_url": "https://cdn-shop.adafruit.com/datasheets/SSD1306.pdf",
+      "datasheet_revision": "1.1",
+      "datasheet_date": "2021-01-15",
+      "voltage_rating_v": 5.5,
+      "max_current_ma": 25.0,
+      "footprint": "Display:OLED_I2C_128x64_0.96in",
+      "quantity": 1,
+      "min_order_qty": 1,
+      "unit_cost_usd": 3.60,
+      "notes": "3.3V-5V I2C 128x64 OLED display"
+    },
+    {
+      "ref_des": "SW1",
+      "mpn": "EC11E15244G1",
+      "manufacturer": "Alps Alpine",
+      "datasheet_url": "https://tech.alpsalpine.com/e/products/pdf/ec11.pdf",
+      "datasheet_revision": "2023",
+      "datasheet_date": "2023-06-01",
+      "voltage_rating_v": 5.0,
+      "max_current_ma": 10.0,
+      "footprint": "Rotary_Encoder:RotaryEncoder_Alps_EC11E-Switch_Vertical_H20mm",
+      "quantity": 1,
+      "min_order_qty": 1,
+      "unit_cost_usd": 2.45,
+      "notes": "Quadrature encoder with momentary push switch"
+    },
+    {
+      "ref_des": "D1",
+      "mpn": "LTST-C171GKT",
+      "manufacturer": "Lite-On",
+      "datasheet_url": "https://optoelectronics.liteon.com/upload/download/DS22-2000-074/LTST-C171GKT.pdf",
+      "datasheet_revision": "Rev.A",
+      "datasheet_date": "2022-05-01",
+      "voltage_rating_v": 5.0,
+      "max_current_ma": 20.0,
+      "footprint": "LED_SMD:LED_0805_2012Metric",
+      "quantity": 1,
+      "min_order_qty": 10,
+      "unit_cost_usd": 0.08,
+      "notes": "Status LED 1 (Green)"
+    },
+    {
+      "ref_des": "D2",
+      "mpn": "LTST-C171KYKT",
+      "manufacturer": "Lite-On",
+      "datasheet_url": "https://optoelectronics.liteon.com/upload/download/DS22-2000-074/LTST-C171KYKT.pdf",
+      "datasheet_revision": "Rev.A",
+      "datasheet_date": "2022-05-01",
+      "voltage_rating_v": 5.0,
+      "max_current_ma": 20.0,
+      "footprint": "LED_SMD:LED_0805_2012Metric",
+      "quantity": 1,
+      "min_order_qty": 10,
+      "unit_cost_usd": 0.08,
+      "notes": "Status LED 2 (Amber)"
+    },
+    {
+      "ref_des": "D3",
+      "mpn": "LTST-C171CBKT",
+      "manufacturer": "Lite-On",
+      "datasheet_url": "https://optoelectronics.liteon.com/upload/download/DS22-2000-074/LTST-C171CBKT.pdf",
+      "datasheet_revision": "Rev.A",
+      "datasheet_date": "2022-05-01",
+      "voltage_rating_v": 5.0,
+      "max_current_ma": 20.0,
+      "footprint": "LED_SMD:LED_0805_2012Metric",
+      "quantity": 1,
+      "min_order_qty": 10,
+      "unit_cost_usd": 0.10,
+      "notes": "Status LED 3 (Blue)"
+    },
+    {
+      "ref_des": "R1",
+      "mpn": "RC0805FR-07470RL",
+      "manufacturer": "Yageo",
+      "datasheet_url": "https://www.yageo.com/upload/media/product/productsearch/datasheet/rchip/PYu-RC_Group_51_RoHS_L_12.pdf",
+      "datasheet_revision": "L12",
+      "datasheet_date": "2023-07-14",
+      "voltage_rating_v": 150.0,
+      "max_current_ma": 10.0,
+      "footprint": "Resistor_SMD:R_0805_2012Metric",
+      "quantity": 1,
+      "min_order_qty": 10,
+      "unit_cost_usd": 0.02,
+      "notes": "LED1 470 ohm current limiter"
+    },
+    {
+      "ref_des": "R2",
+      "mpn": "RC0805FR-07470RL",
+      "manufacturer": "Yageo",
+      "datasheet_url": "https://www.yageo.com/upload/media/product/productsearch/datasheet/rchip/PYu-RC_Group_51_RoHS_L_12.pdf",
+      "datasheet_revision": "L12",
+      "datasheet_date": "2023-07-14",
+      "voltage_rating_v": 150.0,
+      "max_current_ma": 10.0,
+      "footprint": "Resistor_SMD:R_0805_2012Metric",
+      "quantity": 1,
+      "min_order_qty": 10,
+      "unit_cost_usd": 0.02,
+      "notes": "LED2 470 ohm current limiter"
+    },
+    {
+      "ref_des": "R3",
+      "mpn": "RC0805FR-07470RL",
+      "manufacturer": "Yageo",
+      "datasheet_url": "https://www.yageo.com/upload/media/product/productsearch/datasheet/rchip/PYu-RC_Group_51_RoHS_L_12.pdf",
+      "datasheet_revision": "L12",
+      "datasheet_date": "2023-07-14",
+      "voltage_rating_v": 150.0,
+      "max_current_ma": 10.0,
+      "footprint": "Resistor_SMD:R_0805_2012Metric",
+      "quantity": 1,
+      "min_order_qty": 10,
+      "unit_cost_usd": 0.02,
+      "notes": "LED3 470 ohm current limiter"
+    },
+    {
+      "ref_des": "C1",
+      "mpn": "CL21A106KPFNNNE",
+      "manufacturer": "Samsung Electro-Mechanics",
+      "datasheet_url": "https://product.samsungsem.com/mlcc/CL21A106KPFNNNE.pdf",
+      "datasheet_revision": "Rev.01",
+      "datasheet_date": "2022-11-01",
+      "voltage_rating_v": 10.0,
+      "max_current_ma": 1.0,
+      "footprint": "Capacitor_SMD:C_0805_2012Metric",
+      "quantity": 1,
+      "min_order_qty": 10,
+      "unit_cost_usd": 0.04,
+      "notes": "10uF 10V decoupling capacitor"
+    },
+    {
+      "ref_des": "J1",
+      "mpn": "PH1-04-UA",
+      "manufacturer": "Adam Tech",
+      "datasheet_url": "https://www.adam-tech.com/pdf/PH1.pdf",
+      "datasheet_revision": "Rev.B",
+      "datasheet_date": "2022-09-01",
+      "voltage_rating_v": 250.0,
+      "max_current_ma": 10.0,
+      "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
+      "quantity": 1,
+      "min_order_qty": 1,
+      "unit_cost_usd": 0.25,
+      "notes": "Exposed UART/I2C bench debug header"
+    }
+  ],
+  "power_budget": {
+    "supply_voltage_v": 5.0,
+    "max_supply_current_ma": 500.0
+  },
+  "net_intent": [
+    {
+      "net_name": "VBUS_5V",
+      "endpoints": [
+        {"ref_des": "U1", "pin": "1"},
+        {"ref_des": "C1", "pin": "1"},
+        {"ref_des": "DISP1", "pin": "1"}
+      ]
+    },
+    {
+      "net_name": "GND",
+      "endpoints": [
+        {"ref_des": "U1", "pin": "3"},
+        {"ref_des": "C1", "pin": "2"},
+        {"ref_des": "DISP1", "pin": "2"},
+        {"ref_des": "SW1", "pin": "C"},
+        {"ref_des": "D1", "pin": "2"},
+        {"ref_des": "D2", "pin": "2"},
+        {"ref_des": "D3", "pin": "2"},
+        {"ref_des": "J1", "pin": "4"}
+      ]
+    },
+    {
+      "net_name": "I2C_SCL",
+      "endpoints": [
+        {"ref_des": "U1", "pin": "8"},
+        {"ref_des": "DISP1", "pin": "3"},
+        {"ref_des": "J1", "pin": "2"}
+      ]
+    },
+    {
+      "net_name": "I2C_SDA",
+      "endpoints": [
+        {"ref_des": "U1", "pin": "9"},
+        {"ref_des": "DISP1", "pin": "4"},
+        {"ref_des": "J1", "pin": "3"}
+      ]
+    },
+    {
+      "net_name": "ENC_A",
+      "endpoints": [
+        {"ref_des": "U1", "pin": "4"},
+        {"ref_des": "SW1", "pin": "A"}
+      ]
+    },
+    {
+      "net_name": "ENC_B",
+      "endpoints": [
+        {"ref_des": "U1", "pin": "5"},
+        {"ref_des": "SW1", "pin": "B"}
+      ]
+    },
+    {
+      "net_name": "LED1_DRV",
+      "endpoints": [
+        {"ref_des": "U1", "pin": "6"},
+        {"ref_des": "R1", "pin": "1"}
+      ]
+    },
+    {
+      "net_name": "LED1_A",
+      "endpoints": [
+        {"ref_des": "R1", "pin": "2"},
+        {"ref_des": "D1", "pin": "1"}
+      ]
+    },
+    {
+      "net_name": "LED2_DRV",
+      "endpoints": [
+        {"ref_des": "U1", "pin": "7"},
+        {"ref_des": "R2", "pin": "1"}
+      ]
+    },
+    {
+      "net_name": "LED2_A",
+      "endpoints": [
+        {"ref_des": "R2", "pin": "2"},
+        {"ref_des": "D2", "pin": "1"}
+      ]
+    },
+    {
+      "net_name": "LED3_DRV",
+      "endpoints": [
+        {"ref_des": "U1", "pin": "10"},
+        {"ref_des": "R3", "pin": "1"}
+      ]
+    },
+    {
+      "net_name": "LED3_A",
+      "endpoints": [
+        {"ref_des": "R3", "pin": "2"},
+        {"ref_des": "D3", "pin": "1"}
+      ]
+    }
+  ],
+  "mechanical": {
+    "board_bbox_mm": [62.74, 25.4, 15.0],
+    "enclosure_outer_mm": [88.0, 54.0, 32.0],
+    "wall_thickness_mm": 2.4,
+    "clearance_margin_mm": 0.4,
+    "connector_cutouts": [
+      {
+        "name": "USB_C_OTG",
+        "face": "front_x_min",
+        "port_center_mm": [2.4, 27.0, 12.0],
+        "cutout_center_mm": [2.4, 27.0, 12.0],
+        "cutout_size_mm": [12.0, 7.0],
+        "required_plug_clearance_mm": [11.0, 6.2]
+      },
+      {
+        "name": "OLED_WINDOW",
+        "face": "top_z_max",
+        "port_center_mm": [28.0, 27.0, 30.8],
+        "cutout_center_mm": [28.0, 27.0, 30.8],
+        "cutout_size_mm": [26.0, 14.0],
+        "required_plug_clearance_mm": [24.0, 12.0]
+      }
+    ],
+    "button_openings": [
+      {
+        "name": "EC11_SHAFT",
+        "center_mm": [64.0, 27.0],
+        "diameter_mm": 7.2,
+        "target_switch_center_mm": [64.0, 27.0]
+      }
+    ],
+    "mounting_bosses": [
+      {
+        "name": "M25_FL",
+        "center_mm": [6.0, 6.0],
+        "bore_diameter_mm": 2.7,
+        "board_hole_mm": [6.0, 6.0]
+      },
+      {
+        "name": "M25_BR",
+        "center_mm": [82.0, 48.0],
+        "bore_diameter_mm": 2.7,
+        "board_hole_mm": [82.0, 48.0]
+      }
+    ],
+    "antenna_keepout": {
+      "name": "S3_WROOM_ANTENNA",
+      "bbox_xy_mm": [55.0, 2.0, 66.0, 23.4],
+      "requires_no_copper": true,
+      "minimum_wall_clearance_mm": 1.5
+    },
+    "print_tolerance_mm": 0.25,
+    "cnc_tolerance_mm": 0.05
+  },
+  "firmware": {
+    "target_mcu": "ESP32-S3",
+    "usb_interface": "usb_otg_serial_and_optional_tinyusb_midi",
+    "states": ["boot", "idle_serial", "active_midi", "fault"],
+    "protocol_doc": "Simulated serial control + optional TinyUSB class-compliant MIDI endpoint on S3 USB-OTG.",
+    "simulated_only": true
+  },
+  "artifacts": {
+    "schematic": "eda/desk_console.kicad_sch",
+    "pcb": "eda/desk_console.kicad_pcb",
+    "enclosure_scad": "cad/enclosure.scad",
+    "enclosure_freecad": "cad/enclosure.py",
+    "enclosure_stl": "cad/enclosure.stl",
+    "enclosure_3mf": "cad/enclosure.3mf",
+    "gerber_dir": "fab/gerbers",
+    "bom_csv": "fab/bom.csv",
+    "cpl_csv": "fab/cpl.csv",
+    "firmware_src": "firmware/main.c",
+    "bundle_dir": "bundle"
+  },
+  "exports": null
+}

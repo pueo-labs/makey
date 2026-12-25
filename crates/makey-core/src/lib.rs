@@ -1,3 +1,4 @@
+pub mod bench;
 pub mod bundle;
 pub mod cad;
 pub mod check;
