@@ -1,0 +1,321 @@
+{
+  "schema_version": "1.0.0",
+  "project_id": "fleet-lantern-carrier",
+  "name": "Fleet Lantern (Custom Carrier Variant)",
+  "description": "USB-powered ESP32-C6-DevKitC-1 v1.2 carrier PCB with top-facing WS2812B LED, tactile acknowledge switch, and watertight diffuser enclosure.",
+  "revision": 1,
+  "units": "mm",
+  "safety_class": "low_voltage_non_safety_critical",
+  "selected_architecture": "custom_carrier",
+  "architectures": [
+    {
+      "id": "no_pcb_baseline",
+      "title": "Off-the-shelf ESP32-C6-DevKitC-1 + onboard GPIO8 RGB LED + 3D diffuser",
+      "custom_pcb": false,
+      "estimated_unit_cost_usd": 9.85,
+      "part_count": 1,
+      "assembly_complexity": "zero_solder_snap_fit",
+      "turnaround_days_range": [
+        1,
+        2
+      ],
+      "justification": "Baseline comparison option without custom carrier PCB."
+    },
+    {
+      "id": "custom_carrier",
+      "title": "ESP32-C6-DevKitC-1 carrier PCB with external WS2812B LED + tactile ack button",
+      "custom_pcb": true,
+      "estimated_unit_cost_usd": 19.4,
+      "part_count": 5,
+      "assembly_complexity": "simple_headers_plus_smd",
+      "turnaround_days_range": [
+        6,
+        12
+      ],
+      "justification": "Selected because top-facing diffuser LED visibility, dedicated tactile ack switch, and rigid carrier mounting bosses exceed bare DevKitC-1 ergonomics."
+    }
+  ],
+  "requirements": [
+    {
+      "id": "REQ-01",
+      "summary": "Show aggregate CI/backup status (idle, busy, done, needs_attention) with accessible color+pulse patterns.",
+      "verification_method": "firmware_state_spec_review"
+    },
+    {
+      "id": "REQ-02",
+      "summary": "Independent schematic/PCB parity, 2D net-graph pad continuity, pinned footprints, and <= 500 mA USB 5V power budget.",
+      "verification_method": "eda_full_check"
+    },
+    {
+      "id": "REQ-03",
+      "summary": "Watertight printable enclosure with unobstructed USB-C port, aligned switch aperture, and RF antenna keepout.",
+      "verification_method": "cad_mesh_and_clearance_check"
+    }
+  ],
+  "board_profile": "ESP32-C6-DevKitC-1-v1.2",
+  "parts": [
+    {
+      "ref_des": "U1",
+      "mpn": "ESP32-C6-DevKitC-1-N8",
+      "manufacturer": "Espressif Systems",
+      "datasheet_url": "https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c6/esp32-c6-devkitc-1/user_guide.html",
+      "datasheet_revision": "v1.2",
+      "datasheet_date": "2024-05-10",
+      "voltage_rating_v": 5.5,
+      "max_current_ma": 280.0,
+      "footprint": "Espressif:ESP32-C6-DevKitC-1",
+      "quantity": 1,
+      "min_order_qty": 1,
+      "unit_cost_usd": 8.5,
+      "notes": "51.80 x 25.40 mm board, WROOM-1 module"
+    },
+    {
+      "ref_des": "D1",
+      "mpn": "WS2812B-B/W",
+      "manufacturer": "Worldsemi",
+      "datasheet_url": "https://www.world-semi.com/Certifications/WS2812B.pdf",
+      "datasheet_revision": "V5",
+      "datasheet_date": "2022-03-01",
+      "voltage_rating_v": 5.5,
+      "max_current_ma": 60.0,
+      "footprint": "LED_SMD:LED_WS2812B_PLCC4_5.0x5.0mm_P3.2mm",
+      "quantity": 1,
+      "min_order_qty": 10,
+      "unit_cost_usd": 0.25,
+      "notes": "Addressable RGB status indicator"
+    },
+    {
+      "ref_des": "R1",
+      "mpn": "RC0805FR-07330RL",
+      "manufacturer": "Yageo",
+      "datasheet_url": "https://www.yageo.com/upload/media/product/productsearch/datasheet/rchip/PYu-RC_Group_51_RoHS_L_12.pdf",
+      "datasheet_revision": "L12",
+      "datasheet_date": "2023-07-14",
+      "voltage_rating_v": 150.0,
+      "max_current_ma": 20.0,
+      "footprint": "Resistor_SMD:R_0805_2012Metric",
+      "quantity": 1,
+      "min_order_qty": 10,
+      "unit_cost_usd": 0.02,
+      "notes": "330 ohm series data line damping resistor"
+    },
+    {
+      "ref_des": "C1",
+      "mpn": "CL21A106KPFNNNE",
+      "manufacturer": "Samsung Electro-Mechanics",
+      "datasheet_url": "https://product.samsungsem.com/mlcc/CL21A106KPFNNNE.pdf",
+      "datasheet_revision": "Rev.01",
+      "datasheet_date": "2022-11-01",
+      "voltage_rating_v": 10.0,
+      "max_current_ma": 1.0,
+      "footprint": "Capacitor_SMD:C_0805_2012Metric",
+      "quantity": 1,
+      "min_order_qty": 10,
+      "unit_cost_usd": 0.04,
+      "notes": "10uF 10V decoupling capacitor near WS2812B VDD"
+    },
+    {
+      "ref_des": "SW1",
+      "mpn": "B3U-1000P",
+      "manufacturer": "Omron",
+      "datasheet_url": "https://omronfs.omron.com/en_US/ecb/products/pdf/en-b3u.pdf",
+      "datasheet_revision": "Rev.H",
+      "datasheet_date": "2023-02-01",
+      "voltage_rating_v": 12.0,
+      "max_current_ma": 50.0,
+      "footprint": "Button_Switch_SMD:SW_SPST_B3U-1000P",
+      "quantity": 1,
+      "min_order_qty": 5,
+      "unit_cost_usd": 0.38,
+      "notes": "Tactile alert acknowledge switch"
+    }
+  ],
+  "power_budget": {
+    "supply_voltage_v": 5.0,
+    "max_supply_current_ma": 500.0
+  },
+  "net_intent": [
+    {
+      "net_name": "VBUS_5V",
+      "endpoints": [
+        {
+          "ref_des": "U1",
+          "pin": "1"
+        },
+        {
+          "ref_des": "C1",
+          "pin": "1"
+        },
+        {
+          "ref_des": "D1",
+          "pin": "1"
+        }
+      ]
+    },
+    {
+      "net_name": "GND",
+      "endpoints": [
+        {
+          "ref_des": "U1",
+          "pin": "3"
+        },
+        {
+          "ref_des": "C1",
+          "pin": "2"
+        },
+        {
+          "ref_des": "D1",
+          "pin": "3"
+        },
+        {
+          "ref_des": "SW1",
+          "pin": "2"
+        }
+      ]
+    },
+    {
+      "net_name": "LED_DIN",
+      "endpoints": [
+        {
+          "ref_des": "U1",
+          "pin": "10"
+        },
+        {
+          "ref_des": "R1",
+          "pin": "1"
+        }
+      ]
+    },
+    {
+      "net_name": "LED_DIN_R",
+      "endpoints": [
+        {
+          "ref_des": "R1",
+          "pin": "2"
+        },
+        {
+          "ref_des": "D1",
+          "pin": "4"
+        }
+      ]
+    },
+    {
+      "net_name": "BTN_ACK",
+      "endpoints": [
+        {
+          "ref_des": "U1",
+          "pin": "11"
+        },
+        {
+          "ref_des": "SW1",
+          "pin": "1"
+        }
+      ]
+    }
+  ],
+  "mechanical": {
+    "board_bbox_mm": [
+      51.8,
+      25.4,
+      13.0
+    ],
+    "enclosure_outer_mm": [
+      62.0,
+      36.0,
+      26.0
+    ],
+    "wall_thickness_mm": 2.4,
+    "clearance_margin_mm": 0.4,
+    "connector_cutouts": [
+      {
+        "name": "USB_C_UART",
+        "face": "front_x_min",
+        "port_center_mm": [
+          2.4,
+          18.0,
+          10.0
+        ],
+        "cutout_center_mm": [
+          2.4,
+          18.0,
+          10.0
+        ],
+        "cutout_size_mm": [
+          12.0,
+          7.0
+        ],
+        "required_plug_clearance_mm": [
+          11.0,
+          6.2
+        ]
+      }
+    ],
+    "button_openings": [
+      {
+        "name": "ACK_BUTTON",
+        "center_mm": [
+          35.0,
+          15.0
+        ],
+        "diameter_mm": 4.0,
+        "target_switch_center_mm": [
+          35.0,
+          15.0
+        ]
+      }
+    ],
+    "mounting_bosses": [
+      {
+        "name": "M2_FRONT_LEFT",
+        "center_mm": [
+          8.0,
+          8.0
+        ],
+        "bore_diameter_mm": 2.2,
+        "board_hole_mm": [
+          8.0,
+          8.0
+        ]
+      }
+    ],
+    "antenna_keepout": {
+      "name": "WROOM_ANTENNA",
+      "bbox_xy_mm": [
+        45.0,
+        2.0,
+        56.0,
+        23.4
+      ],
+      "requires_no_copper": true,
+      "minimum_wall_clearance_mm": 1.5
+    },
+    "print_tolerance_mm": 0.25,
+    "cnc_tolerance_mm": 0.05
+  },
+  "firmware": {
+    "target_mcu": "ESP32-C6",
+    "usb_interface": "usb_serial_jtag",
+    "states": [
+      "idle",
+      "busy",
+      "done",
+      "needs_attention"
+    ],
+    "protocol_doc": "Drives external WS2812B LED + polls ACK tactile switch over GPIO.",
+    "simulated_only": true
+  },
+  "artifacts": {
+    "schematic": "eda/fleet_lantern.kicad_sch",
+    "pcb": "eda/fleet_lantern.kicad_pcb",
+    "enclosure_scad": "cad/enclosure.scad",
+    "enclosure_freecad": "cad/enclosure.py",
+    "enclosure_stl": "cad/enclosure.stl",
+    "enclosure_3mf": "cad/enclosure.3mf",
+    "gerber_dir": "fab/gerbers",
+    "bom_csv": "fab/bom.csv",
+    "cpl_csv": "fab/cpl.csv",
+    "firmware_src": "firmware/main.c",
+    "bundle_dir": null
+  },
+  "exports": null
+}

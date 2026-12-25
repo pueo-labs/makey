@@ -1,7 +1,14 @@
+pub mod bundle;
+pub mod cad;
+pub mod check;
 pub mod doctor;
+pub mod eda;
 pub mod error;
+pub mod estimate;
 pub mod init;
 pub mod ledger;
 pub mod plan;
 pub mod sandbox;
 pub mod schema;
+pub mod sexpr;
+pub mod slicer;

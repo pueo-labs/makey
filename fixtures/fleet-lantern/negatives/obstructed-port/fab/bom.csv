@@ -1,0 +1,6 @@
+Ref,MPN,Manufacturer,Qty,Footprint,DatasheetRev,UnitCostUSD
+U1,ESP32-C6-DevKitC-1-N8,Espressif Systems,1,Espressif:ESP32-C6-DevKitC-1,v1.2,8.50
+D1,WS2812B-B/W,Worldsemi,1,LED_SMD:LED_WS2812B_PLCC4_5.0x5.0mm_P3.2mm,V5,0.25
+R1,RC0805FR-07330RL,Yageo,1,Resistor_SMD:R_0805_2012Metric,L12,0.02
+C1,CL21A106KPFNNNE,Samsung Electro-Mechanics,1,Capacitor_SMD:C_0805_2012Metric,Rev.01,0.04
+SW1,B3U-1000P,Omron,1,Button_Switch_SMD:SW_SPST_B3U-1000P,Rev.H,0.38

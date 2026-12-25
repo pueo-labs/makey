@@ -1,10 +1,15 @@
 use clap::{Parser, Subcommand, ValueEnum};
+use makey_core::bundle::run_export;
+use makey_core::cad::sync_enclosure_report;
+use makey_core::check::run_check;
 use makey_core::doctor::run_doctor;
+use makey_core::estimate::run_estimate;
 use makey_core::init::{ProjectTemplate, init_project};
 use makey_core::ledger::{apply_patch, inspect_project, preview_diff, undo_last};
 use makey_core::plan::run_plan;
 use makey_core::sandbox::ProjectSandbox;
 use makey_core::schema::EvidenceReport;
+use makey_core::slicer::run_preview;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -56,6 +61,29 @@ enum Commands {
     },
     /// Undo the latest manifest change using .makey/history snapshot.
     Undo,
+    /// Run independent offline verification across BOM, EDA, CAD meshes, and bundle freshness.
+    Check,
+    /// Build a deterministic traceable fabrication ZIP bundle inside project root.
+    Export {
+        #[arg(long, default_value = "bundle")]
+        out: PathBuf,
+    },
+    /// Estimate dated offline landed fabrication costs across baseline, JLCPCB, PCBWay, and local print.
+    Estimate {
+        #[arg(long, default_value_t = 1)]
+        quantity: u32,
+    },
+    /// Preview local slicing estimate (volume, filament grams, layers, print duration).
+    Preview {
+        #[arg(long, default_value = "Bambu Lab A1 mini")]
+        printer: String,
+        #[arg(long, default_value = "Bambu PLA Matte")]
+        material: String,
+        #[arg(long, default_value_t = 0.20)]
+        layer_height_mm: f64,
+    },
+    /// Regenerate synchronized .scad, .py, .stl, and .3mf enclosure files from manifest.
+    SyncCad,
 }
 
 fn main() -> ExitCode {
@@ -129,6 +157,30 @@ fn execute(cli: &Cli) -> makey_core::error::MakeyResult<EvidenceReport> {
         Commands::Undo => {
             let sandbox = ProjectSandbox::new(&cli.project_root)?;
             undo_last(&sandbox)
+        }
+        Commands::Check => {
+            let sandbox = ProjectSandbox::new(&cli.project_root)?;
+            run_check(&sandbox)
+        }
+        Commands::Export { out } => {
+            let sandbox = ProjectSandbox::new(&cli.project_root)?;
+            run_export(&sandbox, out)
+        }
+        Commands::Estimate { quantity } => {
+            let sandbox = ProjectSandbox::new(&cli.project_root)?;
+            run_estimate(&sandbox, *quantity)
+        }
+        Commands::Preview {
+            printer,
+            material,
+            layer_height_mm,
+        } => {
+            let sandbox = ProjectSandbox::new(&cli.project_root)?;
+            run_preview(&sandbox, printer, material, *layer_height_mm)
+        }
+        Commands::SyncCad => {
+            let sandbox = ProjectSandbox::new(&cli.project_root)?;
+            sync_enclosure_report(&sandbox)
         }
     }
 }

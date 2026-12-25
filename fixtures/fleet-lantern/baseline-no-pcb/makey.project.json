@@ -1,0 +1,122 @@
+{
+  "schema_version": "1.0.0",
+  "project_id": "fleet-lantern-baseline",
+  "name": "Fleet Lantern (No-PCB Baseline)",
+  "description": "Off-the-shelf ESP32-C6-DevKitC-1 v1.2 + onboard GPIO8 RGB LED + 3D-printed diffuser enclosure; synthetic aggregate CI/backup status only.",
+  "revision": 1,
+  "units": "mm",
+  "safety_class": "low_voltage_non_safety_critical",
+  "selected_architecture": "no_pcb_baseline",
+  "architectures": [
+    {
+      "id": "no_pcb_baseline",
+      "title": "Off-the-shelf ESP32-C6-DevKitC-1 + onboard GPIO8 RGB LED + 3D diffuser",
+      "custom_pcb": false,
+      "estimated_unit_cost_usd": 9.85,
+      "part_count": 1,
+      "assembly_complexity": "zero_solder_snap_fit",
+      "turnaround_days_range": [1, 2],
+      "justification": "Sufficient when stock onboard RGB LED and direct USB-C power satisfy visibility without custom carrier."
+    },
+    {
+      "id": "custom_carrier",
+      "title": "ESP32-C6-DevKitC-1 carrier PCB with external WS2812B LED + tactile ack button",
+      "custom_pcb": true,
+      "estimated_unit_cost_usd": 19.40,
+      "part_count": 5,
+      "assembly_complexity": "simple_headers_plus_smd",
+      "turnaround_days_range": [6, 12],
+      "justification": "Required only when top-facing high-brightness LED and external ack switch are needed."
+    }
+  ],
+  "requirements": [
+    {
+      "id": "REQ-01",
+      "summary": "Show aggregate CI/backup status (idle, busy, done, needs_attention) without prompts or user telemetry.",
+      "verification_method": "firmware_state_spec_review"
+    },
+    {
+      "id": "REQ-02",
+      "summary": "USB-C 5V low-voltage powered <= 500 mA.",
+      "verification_method": "power_budget_and_rating_check"
+    },
+    {
+      "id": "REQ-03",
+      "summary": "Watertight 3D-printed enclosure with unobstructed USB-C port and RF keepout.",
+      "verification_method": "cad_mesh_and_clearance_check"
+    }
+  ],
+  "board_profile": "ESP32-C6-DevKitC-1-v1.2",
+  "parts": [
+    {
+      "ref_des": "U1",
+      "mpn": "ESP32-C6-DevKitC-1-N8",
+      "manufacturer": "Espressif Systems",
+      "datasheet_url": "https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c6/esp32-c6-devkitc-1/user_guide.html",
+      "datasheet_revision": "v1.2",
+      "datasheet_date": "2024-05-10",
+      "voltage_rating_v": 5.5,
+      "max_current_ma": 280.0,
+      "footprint": "Espressif:ESP32-C6-DevKitC-1",
+      "quantity": 1,
+      "min_order_qty": 1,
+      "unit_cost_usd": 8.50,
+      "notes": "51.80 x 25.40 mm board, onboard WS2812 RGB LED on GPIO8"
+    }
+  ],
+  "power_budget": {
+    "supply_voltage_v": 5.0,
+    "max_supply_current_ma": 500.0
+  },
+  "net_intent": [],
+  "mechanical": {
+    "board_bbox_mm": [51.8, 25.4, 13.0],
+    "enclosure_outer_mm": [62.0, 36.0, 26.0],
+    "wall_thickness_mm": 2.4,
+    "clearance_margin_mm": 0.4,
+    "connector_cutouts": [
+      {
+        "name": "USB_C_UART",
+        "face": "front_x_min",
+        "port_center_mm": [2.4, 18.0, 10.0],
+        "cutout_center_mm": [2.4, 18.0, 10.0],
+        "cutout_size_mm": [12.0, 7.0],
+        "required_plug_clearance_mm": [11.0, 6.2]
+      }
+    ],
+    "button_openings": [],
+    "mounting_bosses": [
+      {
+        "name": "M2_FRONT_LEFT",
+        "center_mm": [8.0, 8.0],
+        "bore_diameter_mm": 2.2,
+        "board_hole_mm": [8.0, 8.0]
+      }
+    ],
+    "antenna_keepout": {
+      "name": "WROOM_ANTENNA",
+      "bbox_xy_mm": [45.0, 2.0, 56.0, 23.4],
+      "requires_no_copper": true,
+      "minimum_wall_clearance_mm": 1.5
+    },
+    "print_tolerance_mm": 0.25,
+    "cnc_tolerance_mm": 0.05
+  },
+  "firmware": {
+    "target_mcu": "ESP32-C6",
+    "usb_interface": "usb_serial_jtag",
+    "states": ["idle", "busy", "done", "needs_attention"],
+    "protocol_doc": "Reads synthetic line status tokens over USB Serial/JTAG; zero telemetry.",
+    "simulated_only": true
+  },
+  "artifacts": {
+    "enclosure_scad": "cad/enclosure.scad",
+    "enclosure_freecad": "cad/enclosure.py",
+    "enclosure_stl": "cad/enclosure.stl",
+    "enclosure_3mf": "cad/enclosure.3mf",
+    "bom_csv": "fab/bom.csv",
+    "firmware_src": "firmware/main.c",
+    "bundle_dir": "bundle"
+  },
+  "exports": null
+}
