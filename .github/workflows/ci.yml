@@ -162,6 +162,7 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/makey-target" >> "$GITHUB_ENV"
           export PATH="$HOME/.cargo/bin:$PATH"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/makey-target"
           cargo build --workspace
 
       - name: Verify doctor detection, OpenSCAD CSG compile, and FreeCADCmd STEP exports
