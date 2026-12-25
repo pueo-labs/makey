@@ -133,10 +133,29 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install OpenSCAD, FreeCAD, and Xvfb
+      - name: Install OpenSCAD, Xvfb, and FreeCAD 26.3 (headless CLI)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends openscad freecad xvfb
+          sudo apt-get install -y --no-install-recommends openscad xvfb libgl1 libegl1 libxkbcommon0
+          curl -fsSL -o "$RUNNER_TEMP/FreeCAD.AppImage" \
+            "https://github.com/FreeCAD/FreeCAD/releases/download/26.3/FreeCAD_26.3-Linux-x86_64.AppImage"
+          chmod +x "$RUNNER_TEMP/FreeCAD.AppImage"
+          (cd "$RUNNER_TEMP" && ./FreeCAD.AppImage --appimage-extract >/dev/null && rm -f FreeCAD.AppImage)
+          FC_ROOT="$RUNNER_TEMP/squashfs-root"
+          FC_BIN="$(find "$FC_ROOT/usr/bin" -maxdepth 1 \( -name 'freecadcmd' -o -name 'FreeCADCmd' \) | head -n1)"
+          if [ -z "$FC_BIN" ]; then
+            echo "freecadcmd binary not found inside extracted FreeCAD AppImage:"
+            ls -la "$FC_ROOT/usr/bin"
+            exit 1
+          fi
+          if "$FC_BIN" -c "import FreeCAD, Part" </dev/null >/dev/null 2>&1; then
+            printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$FC_BIN" | sudo tee /usr/local/bin/freecadcmd >/dev/null
+          else
+            printf '#!/usr/bin/env bash\nexport LD_LIBRARY_PATH="%s/usr/lib:${LD_LIBRARY_PATH:-}"\nexport PYTHONHOME="%s/usr"\nexec "%s" "$@"\n' "$FC_ROOT" "$FC_ROOT" "$FC_BIN" | sudo tee /usr/local/bin/freecadcmd >/dev/null
+          fi
+          sudo chmod +x /usr/local/bin/freecadcmd
+          freecadcmd --version
+          openscad --version || true
 
       - name: Build Makey CLI binary
         run: |
