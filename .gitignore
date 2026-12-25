@@ -1,0 +1,7 @@
+/target/
+**/*.rs.bk
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+**/.makey/scratch/
