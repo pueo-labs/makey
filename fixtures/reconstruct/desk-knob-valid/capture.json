@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0.0",
+  "workflow": "replacement_part",
+  "object_name": "desktop-organizer-knob",
+  "owner_confirmed": true,
+  "upload_consented": false,
+  "views": [
+    { "id": "top", "angle": "0deg_top", "reference_type": "metric_ruler", "scale_px_per_mm": 12.40, "glossy_or_featureless": false },
+    { "id": "side", "angle": "90deg_profile", "reference_type": "metric_ruler", "scale_px_per_mm": 12.35, "glossy_or_featureless": false },
+    { "id": "rear", "angle": "180deg_rear_bore", "reference_type": "checkerboard", "scale_px_per_mm": 12.42, "glossy_or_featureless": true }
+  ],
+  "measurements": [
+    { "feature": "outer_diameter_mm", "measured_mm": 28.10, "uncertainty_mm": 0.10, "held_out": true, "held_out_actual_mm": 28.00, "critical": true, "notes": "Caliper outer diameter" },
+    { "feature": "height_mm", "measured_mm": 18.05, "uncertainty_mm": 0.10, "held_out": true, "held_out_actual_mm": 18.00, "critical": true, "notes": "Caliper overall height" },
+    { "feature": "shaft_bore_diameter_mm", "measured_mm": 6.25, "uncertainty_mm": 0.05, "held_out": false, "held_out_actual_mm": null, "critical": true, "notes": "Mating 6.0mm shaft + print clearance" },
+    { "feature": "shaft_bore_depth_mm", "measured_mm": 10.20, "uncertainty_mm": 0.10, "held_out": false, "held_out_actual_mm": null, "critical": true, "notes": "Depth gauge measurement" }
+  ],
+  "reference_mesh_path": null,
+  "mating_part": {
+    "mating_feature": "organizer_knurled_shaft",
+    "shaft_diameter_mm": 6.00,
+    "shaft_depth_mm": 9.50,
+    "required_clearance_mm": 0.20
+  },
+  "board_observation": null,
+  "machine_profiles": {
+    "print_fdm_mm": 0.25,
+    "cnc_mm": 0.05
+  }
+}

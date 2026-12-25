@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0.0",
+  "workflow": "board_fit",
+  "object_name": "esp32c6-blind-swap-test",
+  "owner_confirmed": true,
+  "upload_consented": false,
+  "views": [
+    { "id": "top", "angle": "0deg_top", "reference_type": "metric_ruler", "scale_px_per_mm": 15.0, "glossy_or_featureless": false },
+    { "id": "bottom", "angle": "180deg_bottom", "reference_type": "metric_ruler", "scale_px_per_mm": 15.0, "glossy_or_featureless": false },
+    { "id": "usb_end", "angle": "90deg_usb_edge", "reference_type": "metric_ruler", "scale_px_per_mm": 15.0, "glossy_or_featureless": false }
+  ],
+  "measurements": [
+    { "feature": "outer_diameter_mm", "measured_mm": 48.26, "uncertainty_mm": 0.15, "held_out": false, "held_out_actual_mm": null, "critical": true, "notes": "Actual board measured 48.26 mm (DevKitM-1)" }
+  ],
+  "reference_mesh_path": null,
+  "mating_part": null,
+  "board_observation": {
+    "declared_profile": "ESP32-C6-DevKitC-1-v1.2",
+    "observed_markings": "ESP32-C6-DevKitM-1",
+    "observed_module": "ESP32-C6-MINI-1",
+    "measured_length_mm": 48.26,
+    "measured_width_mm": 25.40,
+    "measured_header_pitch_mm": 22.86,
+    "usb_port_count": 2
+  },
+  "machine_profiles": {
+    "print_fdm_mm": 0.25,
+    "cnc_mm": 0.05
+  }
+}

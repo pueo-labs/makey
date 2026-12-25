@@ -8,6 +8,7 @@ pub mod estimate;
 pub mod init;
 pub mod ledger;
 pub mod plan;
+pub mod reconstruct;
 pub mod sandbox;
 pub mod schema;
 pub mod sexpr;

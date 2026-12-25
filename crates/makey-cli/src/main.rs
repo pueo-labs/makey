@@ -7,6 +7,7 @@ use makey_core::estimate::run_estimate;
 use makey_core::init::{ProjectTemplate, init_project};
 use makey_core::ledger::{apply_patch, inspect_project, preview_diff, undo_last};
 use makey_core::plan::run_plan;
+use makey_core::reconstruct::run_reconstruct;
 use makey_core::sandbox::ProjectSandbox;
 use makey_core::schema::EvidenceReport;
 use makey_core::slicer::run_preview;
@@ -84,6 +85,13 @@ enum Commands {
     },
     /// Regenerate synchronized .scad, .py, .stl, and .3mf enclosure files from manifest.
     SyncCad,
+    /// Reconstruct measured object or verify dev-board variant alignment against capture.json.
+    Reconstruct {
+        #[arg(long, default_value = "capture.json")]
+        capture: PathBuf,
+        #[arg(long, default_value = "out")]
+        out: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
@@ -181,6 +189,10 @@ fn execute(cli: &Cli) -> makey_core::error::MakeyResult<EvidenceReport> {
         Commands::SyncCad => {
             let sandbox = ProjectSandbox::new(&cli.project_root)?;
             sync_enclosure_report(&sandbox)
+        }
+        Commands::Reconstruct { capture, out } => {
+            let sandbox = ProjectSandbox::new(&cli.project_root)?;
+            run_reconstruct(&sandbox, capture, out)
         }
     }
 }

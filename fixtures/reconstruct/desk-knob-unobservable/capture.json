@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0.0",
+  "workflow": "replacement_part",
+  "object_name": "desktop-organizer-knob-occluded",
+  "owner_confirmed": true,
+  "upload_consented": false,
+  "views": [
+    { "id": "top", "angle": "0deg_top", "reference_type": "metric_ruler", "scale_px_per_mm": 12.40, "glossy_or_featureless": false },
+    { "id": "side", "angle": "90deg_profile", "reference_type": "metric_ruler", "scale_px_per_mm": 12.35, "glossy_or_featureless": false },
+    { "id": "iso", "angle": "45deg_top", "reference_type": "metric_ruler", "scale_px_per_mm": 12.30, "glossy_or_featureless": true }
+  ],
+  "measurements": [
+    { "feature": "outer_diameter_mm", "measured_mm": 28.00, "uncertainty_mm": 0.10, "held_out": false, "held_out_actual_mm": null, "critical": true, "notes": "Visible in top view" },
+    { "feature": "height_mm", "measured_mm": 18.00, "uncertainty_mm": 0.10, "held_out": false, "held_out_actual_mm": null, "critical": true, "notes": "Visible in side view" },
+    { "feature": "shaft_bore_depth_mm", "measured_mm": null, "uncertainty_mm": null, "held_out": false, "held_out_actual_mm": null, "critical": true, "notes": "Rear bore occluded; no depth gauge reading supplied" }
+  ],
+  "reference_mesh_path": null,
+  "mating_part": null,
+  "board_observation": null,
+  "machine_profiles": {
+    "print_fdm_mm": 0.25,
+    "cnc_mm": 0.05
+  }
+}
