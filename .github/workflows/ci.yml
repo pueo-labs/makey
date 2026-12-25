@@ -4,25 +4,34 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
     name: Build, Lint, Test & Offline Hardware Gates
-    runs-on: [self-hosted, pueo-linux]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64, pueo-linux]
+    timeout-minutes: 15
     env:
       CARGO_TERM_COLOR: always
-      CARGO_TARGET_DIR: ${{ runner.temp }}/makey-target
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Verify Rust toolchain
+      - name: Verify Rust toolchain and configure per-run target dir
         run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/makey-target" >> "$GITHUB_ENV"
           export PATH="$HOME/.cargo/bin:$PATH"
           for tool in rustc cargo rustfmt; do
             if ! command -v "$tool" >/dev/null 2>&1; then
@@ -35,23 +44,16 @@ jobs:
           cargo clippy --version
 
       - name: Check formatting
-        run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
-          cargo fmt --all -- --check
+        run: cargo fmt --all -- --check
 
       - name: Run Clippy lints
-        run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
-          cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Run unit and integration tests
-        run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
-          cargo test --workspace
+        run: cargo test --workspace
 
       - name: Verify CLI end-to-end positive, negative, deterministic ZIP, and benchmark gates
         run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
           cargo build --workspace
           BIN="$CARGO_TARGET_DIR/debug/makey"
           test -x "$BIN"
