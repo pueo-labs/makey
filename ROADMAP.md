@@ -1,29 +1,26 @@
 # Roadmap
 
-Status: private planning only; not a functioning CAD tool or purchasing service.
+Status: **Offline workbench core implemented & verified (`$0` software validation); physical bench bring-up, hardware purchases, and live LLM benchmark trials remain gated on explicit authorization.**
 
-## M0: determine where Makey adds value
-- Inventory existing PCB and CAD toolchains, official APIs, file formats, license and install/OS constraints. Compare Seeed KiCad MCP, circuit-synth, atopile, CircuitForge with first-party KiCad. Reuse or invoke external tools; do not build a new CAD kernel or routing engine.
-- Agree project manifest, artifact hashes, revision and check contract. CLI first; private stdio MCP/skill over identical operations. Inspect locally with no AI or account.
-- Validate using exact pinned versions, offline private-runner fixtures, no metered fallback. Check existing runner group and labels before adding CI; no GitHub-hosted or public workloads assumed.
+## M0: determine where Makey adds value (Issue #3, #4)
+- **Done (Offline):** Inventoried KiCad CLI/IPC, Seeed KiCad MCP, `circuit-synth`, `atopile`, `CircuitForge`, FreeCAD, OpenSCAD, `build123d`, and Bambu Studio in [docs/tooling-evaluation.md](docs/tooling-evaluation.md) and [ADR-0001](docs/adr/0001-core-stack-and-evidence-contract.md). Selected Rust core + external-tool subprocess boundary (no custom PCB router or B-rep kernel rewrite; rejected BSL-1.1 `CircuitForge`).
+- **Done:** Defined canonical `makey.project.json` schema, SHA-256 `EvidenceReport` contract, revision-checked `diff`/`apply`/`undo` ledger, and `ProjectSandbox` confinement.
+- **Done:** Configured self-hosted private Linux CI on `[self-hosted, pueo-linux]` ([ci.yml](.github/workflows/ci.yml)) running `cargo fmt`, `clippy`, `test`, negative controls, deterministic ZIP checks, and two-tier benchmarks with zero GitHub-hosted minutes.
 
-## M1: first low-voltage desk prototype, software-only
-- Start with an off-the-shelf development kit, simple LED/button and printable enclosure. Baseline no custom PCB; optional simple carrier candidate. Compare costs and build complexity; preserve native source.
-- Capture part identifiers, datasheet source/revision, dimensions, net intent, BOM quantities, planned firmware behavior, test criteria, manufacturer capabilities.
-- Independently run schematic/board parity, ERC/DRC, pin-to-pin continuity, footprint and component ratings review, clearance/connector fit, slice preview/material estimate. Negative controls: disconnected pad, wrong footprint, obstructed connector, stale export.
-- Rebuild a traceable ZIP of fabrication files, exact revision and evidence from a fresh workspace with zero purchase. Open native CAD files and inspect. DRC clean is not bench-tested or certified.
+## M1: first low-voltage desk prototype, software-only (Issue #2)
+- **Done:** Built complete [baseline-no-pcb](fixtures/fleet-lantern/baseline-no-pcb/) and [custom-carrier](fixtures/fleet-lantern/custom-carrier/) Fleet Lantern fixtures using `ESP32-C6-DevKitC-1 v1.2` with pinned MPNs, datasheet revisions/dates, `.kicad_sch`, `.kicad_pcb`, RS-274X Gerbers, Excellon drill, BOM/CPL CSVs, synced `.scad`/`.py`/`.stl`/`.3mf` enclosures, and simulated firmware states (`idle`, `busy`, `done`, `needs_attention`).
+- **Done:** Implemented independent offline parsers/verifiers catching all 4 injected negative controls (`EDA_OPEN_CONNECTION`, `EDA_FOOTPRINT_MISMATCH`, `CAD_PORT_OBSTRUCTED`, `BUNDLE_STALE_EXPORT`) and verified bit-identical deterministic ZIP exports across fresh workspaces.
+- **Open (Optional / Host-Dependent):** Execute `kicad-cli` ERC/DRC, `FreeCADCmd` STEP export, and `bambu-studio` CLI slicing on hosts where those external binaries are installed.
 
-## M2: interoperable agent experience
-- Bounded skill and MCP with useful discovery, typed actions, read/preview/edit/check/export separation, diff/undo, result paths, errors, honest capability status. Standalone CLI can be operated directly or by any local/hosted harness. Optional standalone native UI after CLI proof.
-- Compare a small local model (Qwen-family on appropriate local hardware, exact version disclosed), a frontier model through Codex or another existing harness, and a deterministic human-authored control. No paid calls without approval.
-- Two difficulty tiers: tiny dev-board status light and a more demanding desk console with display, inputs and custom board/enclosure; independently grade both against requirements, not confidence or aesthetics. Blind review, deliberate errors, tool budget/time/latency and rework counts. No requirement that every model solve every architecture.
+## M2: interoperable agent experience & benchmarks (Issues #4, #5)
+- **Done:** Implemented bounded JSON-RPC stdio MCP server (`makey mcp --project-root <dir>`) with 12 typed tools matching CLI parity (`makey_check`, `makey_export`, `makey_apply`, `makey_undo`, etc.) and zero shell/purchase/print tools, plus portable [skills/makey/SKILL.md](skills/makey/SKILL.md).
+- **Done:** Implemented measured photo-to-CAD reconstruction & dev-board blind variant swap guard (`makey reconstruct`, Issue #1) with 4 fixtures (`desk-knob-valid`, `desk-knob-unobservable`, `esp32c6-valid-devkitc1`, `esp32c6-blind-variant-swap`).
+- **Done (Deterministic Baseline):** Built Tier 2 modular desk console fixture ([tier2-desk-console](fixtures/benchmarks/tier2-desk-console/), `ESP32-S3-DevKitC-1` + SSD1306 OLED + EC11 rotary encoder + 3 LEDs + debug header) + 2 Tier 2 injected negatives + automated grader ([baseline-scorecard.md](docs/benchmarks/baseline-scorecard.md), `13/13` gates at `$0.00`).
+- **Open (Requires Separate Authorization):** Comparative runs of a local Qwen-family checkpoint and an explicitly authorized frontier harness against the frozen deterministic baseline scorecard.
 
-## M3: procurement and local fabrication
-- Quote estimate with dated shipping-inclusive low/high range, parts availability and minimum order. Vendor adapters optional; manual upload package fully useful without partnership. Distinguish estimates from live quote and order. No sending proprietary CAD, order or accepting substitutions without explicit approval.
-- Bambu Studio verified offline slice preview with exact printer/material/settings, 3MF artifact and material/time estimate; no print dispatch. Manual printer handoff first.
-- If separately authorized, test one physical prototype with low-voltage current-limited power, inspect fit, verify intended behavior; capture measurements and defects with a revision-specific test report. Don't mark simulated checks as actual measurements.
+## M3: procurement and local fabrication (Issue #6)
+- **Done (Offline):** Implemented `makey estimate` (dated shipping-inclusive low/high ranges, MOQ, tax uncertainty, `is_live_quote: false` comparing No-PCB baseline, manual JLCPCB ZIP upload, and manual PCBWay upload) and `makey preview` (pinned Bambu printer/material/process, filament grams, layer count, and duration estimate; `print_dispatched: false`).
+- **Open (Requires Separate Authorization):** Live `bambu-studio` CLI 3MF verification on a host with Bambu Studio installed; optional authorized low-voltage current-limited physical prototype bench test with revision-pinned test report.
 
 ## M4: learn from the experiments
-- Reusable modules with provenance, verified compatibility and known limits; new platform only when prior module cannot satisfy requirements.
-- Evaluate wider Raspberry Pi/ESP32 board profiles, mechanical options, additional fabrication services and visual workbench.
-- Possible public release only after license, data/secrets and reproducibility review. No public exposure now.
+- **Open:** Generalize verified reusable board/peripheral profiles once physical bring-up reports validate tolerances and thermal/RF behavior. Keep private until license, secrets, and reproducibility audits complete.

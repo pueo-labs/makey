@@ -1,0 +1,122 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build, Lint, Test & Offline Hardware Gates
+    runs-on: [self-hosted, pueo-linux]
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_TARGET_DIR: ${{ runner.temp }}/makey-target
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Rust toolchain
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          for tool in rustc cargo rustfmt; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "Required tool '$tool' not found on self-hosted runner PATH"
+              exit 1
+            fi
+          done
+          rustc --version
+          cargo --version
+          cargo clippy --version
+
+      - name: Check formatting
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo fmt --all -- --check
+
+      - name: Run Clippy lints
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run unit and integration tests
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo test --workspace
+
+      - name: Verify CLI end-to-end positive, negative, deterministic ZIP, and benchmark gates
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo build --workspace
+          BIN="$CARGO_TARGET_DIR/debug/makey"
+          test -x "$BIN"
+
+          "$BIN" doctor --json
+
+          for proj in \
+            fixtures/fleet-lantern/baseline-no-pcb \
+            fixtures/fleet-lantern/custom-carrier \
+            fixtures/benchmarks/tier2-desk-console
+          do
+            echo "Checking positive fixture: $proj"
+            "$BIN" --project-root "$proj" check
+          done
+
+          for neg in \
+            fixtures/fleet-lantern/negatives/open-connection \
+            fixtures/fleet-lantern/negatives/footprint-mismatch \
+            fixtures/fleet-lantern/negatives/obstructed-port \
+            fixtures/fleet-lantern/negatives/stale-export \
+            fixtures/benchmarks/tier2-negatives/oled-i2c-open \
+            fixtures/benchmarks/tier2-negatives/voltage-rating-violation
+          do
+            echo "Checking negative control: $neg"
+            set +e
+            "$BIN" --project-root "$neg" check
+            rc=$?
+            set -e
+            if [ "$rc" -eq 0 ]; then
+              echo "Negative fixture unexpectedly passed: $neg"
+              exit 1
+            fi
+          done
+
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          cp -r fixtures/reconstruct/desk-knob-valid "$TMP_DIR/knob_ok"
+          "$BIN" --project-root "$TMP_DIR/knob_ok" reconstruct --capture capture.json --out out
+
+          for rneg in desk-knob-unobservable esp32c6-blind-variant-swap; do
+            cp -r "fixtures/reconstruct/$rneg" "$TMP_DIR/$rneg"
+            set +e
+            "$BIN" --project-root "$TMP_DIR/$rneg" reconstruct --capture capture.json --out out
+            rc=$?
+            set -e
+            if [ "$rc" -eq 0 ]; then
+              echo "Reconstruction negative unexpectedly passed: $rneg"
+              exit 1
+            fi
+          done
+
+          cp -r fixtures/fleet-lantern/custom-carrier "$TMP_DIR/exp1"
+          cp -r fixtures/fleet-lantern/custom-carrier "$TMP_DIR/exp2"
+          "$BIN" --project-root "$TMP_DIR/exp1" export --out bundle_a >/dev/null
+          "$BIN" --project-root "$TMP_DIR/exp2" export --out bundle_b >/dev/null
+          SHA1="$(sha256sum "$TMP_DIR/exp1/bundle_a/makey-bundle-fleet-lantern-carrier-rev1.zip" | awk '{print $1}')"
+          SHA2="$(sha256sum "$TMP_DIR/exp2/bundle_b/makey-bundle-fleet-lantern-carrier-rev1.zip" | awk '{print $1}')"
+          echo "Export ZIP SHA-256: $SHA1 vs $SHA2"
+          test "$SHA1" = "$SHA2"
+
+          "$BIN" --project-root . bench --json
+
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "Workspace became dirty during CI checks:"
+            git status --short
+            exit 1
+          fi

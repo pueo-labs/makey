@@ -1,24 +1,27 @@
-# Potential experiments
+# Potential experiments & validated fixtures
 
-All are proposals, not purchased hardware or validated designs. Start with low-voltage, non-safety-critical, USB-powered projects using commercial dev modules. No cloud API or personal surveillance by default.
+All physical prototypes remain `$0` software/offline fixtures unless physical bring-up is separately authorized. No cloud telemetry, personal surveillance, or unconsented uploads.
 
-## 1. Fleet lantern (first candidate)
-A small physical desk status light for CI or backups. Select a mock or explicitly provided aggregate state (idle, busy, done, needs attention), display it with lights. No prompts, individual activity, content, or presence tracking. Existing Devvy/Fleety machine-level summaries can supply an optional local feed later. Compare a stock dev board and off-the-shelf LED vs a tiny carrier, printable diffuser/enclosure, USB port alignment, accessible indicator colors. Validate disconnected/incorrect nets, missing BOM, obstructed port and stale fabrication output. Use synthetic status only in CI. Local model qualification.
+## Implemented & Verified Software Fixtures
 
-## 2. Numinous math dial
-Physical knob and button to adjust a curve parameter or choose a math room, see visual response on desktop. Simple serial link and reversible local mappings; no account. Optional small display and custom PCB when justified. Tests mechanical fit, encoder/button mapping, signal revisions, firmware protocol and printed enclosure fit. First use case for physical creative collaboration rather than another productivity dashboard. First prove a simulated single knob step changes a known parameter (for example a Times Tables multiplier) through an explicit local application mapping; no new hardware or assumption that the app already accepts serial. ESP32-C6 native USB serial is a candidate for the actual device once that path works.
+### 1. Fleet Lantern (Tier 1 — Issue #2)
+- [baseline-no-pcb](../fixtures/fleet-lantern/baseline-no-pcb/): Off-the-shelf `ESP32-C6-DevKitC-1 v1.2` + onboard GPIO8 RGB LED + watertight diffuser enclosure + synthetic aggregate status firmware (`idle`, `busy`, `done`, `needs_attention`). Verified passing `plan`, `check`, `estimate`, and `preview`.
+- [custom-carrier](../fixtures/fleet-lantern/custom-carrier/): Custom carrier PCB (`U1`, `WS2812B` `D1`, `R1`, `C1`, `SW1`) with native `.kicad_sch`, `.kicad_pcb`, RS-274X Gerbers, Excellon drill, BOM/CPL CSVs, `.scad`/`.py`/`.stl`/`.3mf`, and deterministic ZIP bundle (`sha256: ecf6527325a456d1494f2b37416a6c5fe6fd4e5b1498eff6e1e7f09154d84438`).
+- Negative controls under [fixtures/fleet-lantern/negatives/](../fixtures/fleet-lantern/negatives/): `open-connection` (`EDA_OPEN_CONNECTION`), `footprint-mismatch` (`EDA_FOOTPRINT_MISMATCH`), `obstructed-port` (`CAD_PORT_OBSTRUCTED`), and `stale-export` (`BUNDLE_STALE_EXPORT`).
 
-## 3. Viben desktop controller
-USB desktop controller for a small jam session: encoder/buttons and LED status, optional display. Use a simple mapped local control first; MIDI is optional, not assumed to be supported by Viben. If interoperability with other music apps warrants class-compliant USB MIDI, select an appropriate ESP32-S3 development board and its real USB-OTG data port rather than ESP32-C6 native USB. Espressif documents that [C6 USB Serial/JTAG](https://docs.espressif.com/projects/esp-idf/en/release-v6.1/esp32c6/api-guides/usb-serial-jtag-console.html) is fixed-function and cannot be reconfigured as USB MIDI; its [official TinyUSB MIDI example](https://github.com/espressif/esp-idf/tree/master/examples/peripherals/usb/device/tusb_midi) lists S3 as supported. These establish interface feasibility, not a verified device or host application mapping. Prove one simulated mapped control, then assert actual USB enumeration and correct host-side response on an authorized bench trial before designing a carrier. No microphone or network required. Compare stock dev kits and a two-part enclosure with the custom PCB variant. Verify dimensions, controls, firmware behavior, device USB support, build instructions and BOM; no assumption of firmware flashing authorization.
+### 2. Measured Photo-to-CAD & Board Variant Guard (Issue #1)
+- [desk-knob-valid](../fixtures/reconstruct/desk-knob-valid/): 3+ calibrated metric views + caliper dimensions + held-out tolerance verification -> emits editable `part.scad`, watertight `part.stl` / `part.3mf`, `tolerance_coupon.stl`, `dimension_table.json`, and `overlay.svg`.
+- [desk-knob-unobservable](../fixtures/reconstruct/desk-knob-unobservable/): Missing rear bore depth -> blocked with `RECON_UNOBSERVABLE_DIMENSION` (zero hallucinated CAD emitted).
+- [esp32c6-valid-devkitc1](../fixtures/reconstruct/esp32c6-valid-devkitc1/) vs [esp32c6-blind-variant-swap](../fixtures/reconstruct/esp32c6-blind-variant-swap/): Confirms `51.80 x 25.40 mm` `DevKitC-1 v1.2` and catches `48.26 mm` `DevKitM-1` swapped blindly (`BOARD_VARIANT_MISMATCH`).
 
-## 4. Mochi breakfast/dinner reminder
-A little cat-themed desk clock with two simple optional reminders; whimsical Haru treat button as a separate joke, no automated feeding or pet monitoring. Useful mechanical exercise for a 3D-printed figurine-like enclosure, simple controls and local settings. Keep real photos out of fixtures.
+### 3. Modular Desk Console (Tier 2 — Issue #5)
+- [tier2-desk-console](../fixtures/benchmarks/tier2-desk-console/): `ESP32-S3-DevKitC-1` (real USB-OTG supporting serial + optional TinyUSB MIDI) + SSD1306 0.96" I2C OLED + EC11 rotary encoder + 3 status LEDs + exposed debug header + two-piece enclosure specs. Verified with 2 injected Tier 2 defects ([oled-i2c-open](../fixtures/benchmarks/tier2-negatives/oled-i2c-open/), [voltage-rating-violation](../fixtures/benchmarks/tier2-negatives/voltage-rating-violation/)).
+- Offline baseline scorecard ([baseline-scorecard.md](benchmarks/baseline-scorecard.md)): `13/13` gates passing (`5/5` positive, `8/8` injected defects caught) at `$0.00` inference cost.
 
-## 5. Annex pier lantern
-A tiny physical ambient lamp with a manual "open for conversation" setting or manually posted opt-in room signal. No automatic inference of presence, identity or attention. Locally controlled; network integration optional. Aim for a pleasant object, silence allowed. No connection to private Annex during initial testing.
+## Future Experiment Concepts (Unbuilt)
+- **Numinous math dial:** Serial knob/button parameter dial (ESP32-C6 native USB serial prototype once host app mapping is proven).
+- **Viben desktop controller:** Mapped serial or class-compliant USB MIDI controller building on the verified `ESP32-S3-DevKitC-1` USB-OTG profile (`C6` USB-Serial/JTAG cannot expose USB MIDI).
+- **Mochi breakfast/dinner reminder & Annex pier lantern:** Enclosure ergonomics and opt-in local ambient object studies (no automated feeding, surveillance, or private Annex connection during initial tests).
 
-## 6. Advanced prototype: modular desk console
-Candidate frontier-harness challenge: replace status-light fixture with a low-voltage dev-board based control panel containing an independently sourced small display, buttons/encoder, LEDs and exposed connectors, a custom carrier and two-piece enclosure with sufficient clearance. Require reliable schematic/PCB connectivity, correct component footprints/datasheets, included firmware build/test, mechanical fit and assembly files. Use exact component ratings, qualified layout/return-path constraints and independent checks; do not invent arbitrary complexity or claim a radio/EMC-certified design. Compare custom vs commercial module and measure rework. A good frontier result is verified output or an honest blocker, not a persuasive narrative.
-
-## Evaluation
-For each tier, freeze goal, part references, budget, tool versions, artifacts, tests, and permitted operations. Compare local model (e.g. exact Qwen-family checkpoint on suitable hardware), frontier harness (Codex or equivalent user-authorized provider), and no-model baseline. Same acceptance gates. Record completion, correct artifacts against independent checks, defect discovery, recovery from injected benign failures, measured elapsed time, tool calls, model usage if available, approximate cost and unknowns. Use offline simulations and mocks; physically test only with separate authorization. Distinguish capability of the model from tool availability and harness quality; avoid performance rankings from incomparable task budgets.
+## Comparative Evaluation Protocol
+`makey bench` freezes requirements, BOM, tolerances, and independent checks so a local model checkpoint (e.g., Qwen-family), an explicitly authorized frontier harness, and the deterministic baseline can be compared honestly on equal acceptance gates, defect discovery, runtime, rework, and explicit unknowns.
