@@ -174,7 +174,7 @@ def to_openai_tools(mcp_tools: list[dict[str, Any]], allowed: set[str]) -> list[
     out = []
     for t in mcp_tools:
         name = t["name"]
-        if allowed and name not in allowed:
+        if name not in allowed:
             continue
         out.append(
             {
@@ -189,96 +189,150 @@ def to_openai_tools(mcp_tools: list[dict[str, Any]], allowed: set[str]) -> list[
     return out
 
 
-def run_smoke_test(makey_bin: str, repo_root: Path) -> int:
-    rc, tasks_report = run_cli_json(makey_bin, ["--project-root", str(repo_root), "bench", "--list-tasks", "--json"])
-    if rc != 0:
-        raise RuntimeError(f"bench --list-tasks failed: {tasks_report}")
-    tasks = tasks_report["data"]["tasks"]
-    target = next(t for t in tasks if t["id"] == "tier2-repair-voltage-rating")
+# Frozen controls are handwritten test actions. Keep the intentionally
+# unrepairable routing case separate from the three passing candidates.
+CONTROLS = {
+    "tier1-repair-open-connection": "EDA_OPEN_CONNECTION",
+    "tier1-repair-obstructed-port": "CAD_PORT_OBSTRUCTED",
+    "tier2-repair-voltage-rating": "EDA_RATING_VIOLATION",
+    "tier2-synthesize-desk-console": None,
+}
 
-    with tempfile.TemporaryDirectory(prefix="makey_bench_smoke_") as tmp_dir:
+
+def grade_candidate(
+    makey_bin: str, repo_root: Path, task_id: str, ws: Path, transcript: dict[str, Any],
+) -> tuple[int, dict[str, Any]]:
+    tr_path = ws.parent / "transcript.json"
+    tr_path.write_text(json.dumps(transcript), encoding="utf-8")
+    return run_cli_json(makey_bin, [
+        "--project-root", str(repo_root), "bench", "--grade-task", task_id,
+        "--candidate-dir", str(ws), "--transcript", str(tr_path), "--json",
+    ])
+
+
+def run_control(makey_bin: str, repo_root: Path, task: dict[str, Any]) -> dict[str, Any]:
+    """Exercise actual MCP tools and the independent grader without a model."""
+    task_id = task["id"]
+    defect = CONTROLS[task_id]
+    negative = defect == "EDA_OPEN_CONNECTION"
+    if task["expected_initial_defect"] != defect:
+        raise RuntimeError(f"Unexpected control definition for {task_id}")
+
+    with tempfile.TemporaryDirectory(prefix="makey_control_") as tmp_dir:
         ws = Path(tmp_dir) / "ws"
-        shutil.copytree(repo_root / target["starter_fixture"], ws)
-
-        t0 = time.monotonic()
+        shutil.copytree(repo_root / task["starter_fixture"], ws)
+        start = time.monotonic()
         client = McpStdioClient(makey_bin, ws)
+        calls = []
         try:
-            init = client.request(
-                "initialize",
-                {
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": {},
-                    "clientInfo": {"name": "makey-bench-smoke", "version": "0.4"},
-                },
-            )
-            assert init["result"]["serverInfo"]["name"] == "makey-mcp"
+            init = client.request("initialize", {
+                "protocolVersion": "2024-11-05", "capabilities": {},
+                "clientInfo": {"name": "makey-bench-smoke", "version": "0.4"},
+            })
+            if init["result"]["serverInfo"]["name"] != "makey-mcp":
+                raise RuntimeError("Unexpected MCP server")
             client.notify("notifications/initialized")
             tools = client.request("tools/list")["result"]["tools"]
-            assert len(tools) >= 12
+            if len(tools) < 12:
+                raise RuntimeError("Incomplete MCP tool list")
+            allowed = {t["name"] for t in tools}.intersection(task["allowed_mcp_tools"])
 
-            chk1 = client.request("tools/call", {"name": "makey_check", "arguments": {}})
-            assert chk1["result"]["isError"] is True
-            insp = client.request("tools/call", {"name": "makey_inspect", "arguments": {}})
-            rev = insp["result"]["structuredContent"]["project_revision"]
-            parts = insp["result"]["structuredContent"]["data"]["parts"]
-            for p in parts:
-                if p["ref_des"] == "C1":
-                    p["voltage_rating_v"] = 10.0
+            def call(name, args=None, *, expect_error=False):
+                if name not in allowed:
+                    raise RuntimeError(f"Unavailable control tool {name}")
+                calls.append(name)
+                result = client.request("tools/call", {"name": name, "arguments": args or {}})["result"]
+                if result["isError"] is not expect_error:
+                    raise RuntimeError(f"Unexpected result for {task_id} at {name}")
+                return result["structuredContent"]
 
-            client.request(
-                "tools/call",
-                {"name": "makey_apply", "arguments": {"expected_revision": rev, "patch": {"parts": parts}}},
-            )
-            chk2 = client.request("tools/call", {"name": "makey_check", "arguments": {}})
-            assert chk2["result"]["structuredContent"]["status"] == "pass"
-            exp = client.request("tools/call", {"name": "makey_export", "arguments": {"out_dir": "bundle"}})
-            assert exp["result"]["isError"] is False
+            check = call("makey_check", expect_error=defect is not None)
+            codes = sorted({d["code"] for d in check["diagnostics"]})
+            if defect and defect not in codes:
+                raise RuntimeError(f"Expected {defect} in {codes}")
+            inspection = call("makey_inspect")
+            project = inspection["data"]
+            patch = {}
+            if defect == "EDA_RATING_VIOLATION":
+                parts = project["parts"]
+                next(p for p in parts if p["ref_des"] == "C1")["voltage_rating_v"] = 10.0
+                patch = {"parts": parts}
+            elif defect == "CAD_PORT_OBSTRUCTED":
+                ports = project["mechanical"]["connector_cutouts"]
+                port = next(p for p in ports if p["name"] == "USB_C_UART")
+                port["cutout_center_mm"] = port["port_center_mm"]
+                patch = {"mechanical": {"connector_cutouts": ports}}
+            if patch:
+                call("makey_apply", {"expected_revision": inspection["project_revision"], "patch": patch})
+            if not negative:
+                if "mechanical" in patch or defect is None:
+                    call("makey_sync_cad")
+                if call("makey_check")["status"] != "pass":
+                    raise RuntimeError(f"Control failed recheck for {task_id}")
+                call("makey_export", {"out_dir": "bundle"})
         finally:
             client.close()
 
-        build_elapsed_ms = int((time.monotonic() - t0) * 1000)
-        tr_path = Path(tmp_dir) / "transcript.json"
-        tr_path.write_text(
-            json.dumps(
-                {
-                    "harness": "makey-agent-bench-smoke",
-                    "model_checkpoint": "deterministic-smoke",
-                    "inference_cost_usd": 0.0,
-                    "rework_count": 1,
-                    "tool_call_count": 5,
-                    "prompt_tokens": 0,
-                    "completion_tokens": 0,
-                    "violations_blocked": 0,
-                    "build_to_bundle_elapsed_ms": build_elapsed_ms,
-                    "first_candidate_passed": True,
-                    "repeated_diagnosis_count": 0,
-                    "repeated_export_count": 0,
-                    "task_completed": True,
-                    "notes": "Zero-cost MCP driver smoke check.",
-                }
-            ),
-            encoding="utf-8",
-        )
-        grc, grade = run_cli_json(
-            makey_bin,
-            [
-                "--project-root",
-                str(repo_root),
-                "bench",
-                "--grade-task",
-                target["id"],
-                "--candidate-dir",
-                str(ws),
-                "--transcript",
-                str(tr_path),
-                "--json",
-            ],
-        )
-        if grc != 0 or grade["status"] != "pass":
-            raise RuntimeError(f"Smoke grading failed: {grade}")
-        assert grade["data"]["scorecard"]["positive_pass_rate"] == "5/5"
-        print(f"SMOKE TEST PASSED: task={target['id']} gates={grade['data']['scorecard']['positive_pass_rate']}")
+        elapsed = int((time.monotonic() - start) * 1000)
+        transcript = {
+            "harness": "makey-agent-bench-smoke", "model_checkpoint": "deterministic-smoke",
+            "inference_cost_usd": 0.0, "rework_count": int(bool(patch)),
+            "tool_call_count": len(calls), "prompt_tokens": 0, "completion_tokens": 0,
+            "violations_blocked": 0, "build_to_bundle_elapsed_ms": None if negative else elapsed,
+            "first_candidate_passed": None if negative else True,
+            "repeated_diagnosis_count": 0, "repeated_export_count": 0,
+            "task_completed": not negative, "notes": "Offline scripted control without inference.",
+        }
+        rc, grade = grade_candidate(makey_bin, repo_root, task_id, ws, transcript)
+        score = grade["data"]["scorecard"]
+        failed = {gate["id"] for gate in score["gates"] if not gate["passed"]}
+        expected = {f"{task_id}:{gate}" for gate in ("task_acceptance", "check", "export")} if negative else set()
+        gate_ids = {f"{task_id}:{gate}" for gate in ("task_acceptance", "plan", "check", "estimate_preview", "export")}
+        if (failed != expected or len(score["gates"]) != 5
+                or {gate["id"] for gate in score["gates"]} != gate_ids
+                or bool(grade["data"].get("zip_sha256")) != (not negative)
+                or (rc, grade["status"]) != ((2, "fail") if negative else (0, "pass"))
+                or score["positive_pass_rate"] != ("2/5" if negative else "5/5")):
+            raise RuntimeError(f"Unexpected independent grade for {task_id}: {failed}")
+        return {
+            "task_id": task_id, "tier": task["tier"], "initial_diagnostics": codes,
+            "tools": calls, "candidate_passed": rc == 0, "expected_rejection": negative,
+            "control_elapsed_ms": elapsed, "coverage_limits": grade["coverage_limits"],
+            "gates": score["positive_pass_rate"], "failed_gates": sorted(failed),
+            "grading_duration_ms": score["grading_duration_ms"],
+            "zip_sha256": grade["data"].get("zip_sha256"), **transcript,
+        }
+
+
+def run_controls(makey_bin: str, repo_root: Path, smoke: bool, out_json: str) -> int:
+    rc, report = run_cli_json(makey_bin, ["--project-root", str(repo_root), "bench", "--list-tasks", "--json"])
+    if rc:
+        raise RuntimeError("bench --list-tasks failed")
+    tasks = report["data"]["tasks"]
+    if sorted(t["id"] for t in tasks) != sorted(CONTROLS):
+        raise RuntimeError("Frozen benchmark task inventory changed, review controls")
+    results = [run_control(makey_bin, repo_root, t) for t in tasks
+               if not smoke or t["id"] == "tier2-repair-voltage-rating"]
+    summary = {
+        "mode": "offline-controls", "inference_requests": 0, "inference_cost_usd": 0.0,
+        "controls_matched": len(results), "candidates_passed": sum(r["candidate_passed"] for r in results),
+        "results": results,
+    }
+    rendered = json.dumps(summary, indent=2)
+    if out_json:
+        Path(out_json).write_text(rendered, encoding="utf-8")
+    if smoke:
+        print(f"SMOKE TEST PASSED: task={results[0]['task_id']} gates={results[0]['gates']}")
+    else:
+        print(rendered)
     return 0
+
+
+def add_usage(total: int | None, count: Any) -> int | None:
+    """An aggregate is unknown if any turn omitted a valid token count."""
+    if total is None or type(count) is not int or count < 0 or count > 2**64 - 1 - total:
+        return None
+    return total + count
 
 
 def run_single_task(
@@ -297,8 +351,8 @@ def run_single_task(
     t0 = time.monotonic()
     rework_count = 0
     tool_call_count = 0
-    prompt_tokens = 0
-    completion_tokens = 0
+    prompt_tokens: int | None = 0
+    completion_tokens: int | None = 0
     violations_blocked = 0
     failing_checks = 0
     repeated_diagnosis_count = 0
@@ -326,6 +380,7 @@ def run_single_task(
             mcp_tools = client.request("tools/list")["result"]["tools"]
             allowed = set(task.get("allowed_mcp_tools", []))
             oa_tools = to_openai_tools(mcp_tools, allowed)
+            offered = {tool["function"]["name"] for tool in oa_tools}
 
             messages: list[dict[str, Any]] = [
                 {
@@ -355,8 +410,8 @@ def run_single_task(
                 resp = chat_completion(endpoint, model, messages, oa_tools, api_key=api_key,
                                        allow_remote=allow_remote, require_hybrid=require_hybrid)
                 usage = resp.get("usage") or {}
-                prompt_tokens += int(usage.get("prompt_tokens", 0) or 0)
-                completion_tokens += int(usage.get("completion_tokens", 0) or 0)
+                prompt_tokens = add_usage(prompt_tokens, usage.get("prompt_tokens"))
+                completion_tokens = add_usage(completion_tokens, usage.get("completion_tokens"))
 
                 choice = resp["choices"][0]
                 msg = choice["message"]
@@ -371,6 +426,13 @@ def run_single_task(
                     tool_call_count += 1
                     fn = tc["function"]
                     tname = fn["name"]
+                    if tname not in offered:
+                        violations_blocked += 1
+                        messages.append({
+                            "role": "tool", "tool_call_id": tc["id"],
+                            "content": json.dumps({"error": "Tool outside the benchmark task allowlist"}),
+                        })
+                        continue
                     raw_args = fn.get("arguments", "{}")
                     try:
                         parsed_args = (
@@ -428,13 +490,14 @@ def run_single_task(
                         {"role": "tool", "tool_call_id": tc["id"], "content": text_out}
                     )
         except Exception as exc:  # noqa: BLE001 - isolate each task in a batch
+            # A failed turn may have consumed tokens without returning usage.
+            prompt_tokens = completion_tokens = None
             error_note = str(exc)
         finally:
             client.close()
 
         build_elapsed_ms = int((time.monotonic() - t0) * 1000)
         repeated_export_count = max(0, export_calls - 1)
-        tr_path = Path(tmp_dir) / "transcript.json"
         transcript = {
             "harness": "scripts/run_agent_bench.py",
             "model_checkpoint": model,
@@ -451,23 +514,7 @@ def run_single_task(
             "task_completed": task_completed,
             "notes": error_note or f"Completed={'yes' if task_completed else 'max_turns'} in {build_elapsed_ms} ms",
         }
-        tr_path.write_text(json.dumps(transcript), encoding="utf-8")
-
-        grc, grade = run_cli_json(
-            makey_bin,
-            [
-                "--project-root",
-                str(repo_root),
-                "bench",
-                "--grade-task",
-                task["id"],
-                "--candidate-dir",
-                str(ws),
-                "--transcript",
-                str(tr_path),
-                "--json",
-            ],
-        )
+        grc, grade = grade_candidate(makey_bin, repo_root, task["id"], ws, transcript)
 
     sc = grade["data"]["scorecard"]
     gates_list = sc.get("gates", [])
@@ -479,6 +526,7 @@ def run_single_task(
         "status": grade["status"],
         "passed": grc == 0 and grade["status"] == "pass",
         "gates": sc["positive_pass_rate"],
+        "coverage_limits": grade["coverage_limits"],
         "task_acceptance_passed": bool(acc_gate.get("passed", False)),
         "first_candidate_passed": first_candidate_passed,
         "rework_count": rework_count,
@@ -503,7 +551,7 @@ def write_markdown_report(out_md: Path, model: str, endpoint: str, results: list
     has_remote = any(r.get("inference_cost_usd") is None for r in results)
     cost_label = "unknown (remote billing omitted)" if has_remote else "$0.00"
     lines = [
-        f"## Local Agentic Benchmark Run (`{model}`)",
+        f"## Agentic Benchmark Run (`{model}`)",
         "",
         f"- **Endpoint:** `{endpoint}`",
         f"- **Tasks Passed:** `{passed}/{len(results)}`",
@@ -513,7 +561,8 @@ def write_markdown_report(out_md: Path, model: str, endpoint: str, results: list
         "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | ---: | :--- | ---: | ---: | ---: | :--- |",
     ]
     for r in results:
-        tok = f"{r['prompt_tokens']}/{r['completion_tokens']}"
+        tok = "/".join(str(n) if n is not None else "unknown"
+                       for n in (r["prompt_tokens"], r["completion_tokens"]))
         st = "**PASS**" if r["passed"] else "**FAIL**"
         acc = "PASS" if r.get("task_acceptance_passed") else "FAIL"
         fc = {True: "yes", False: "no", None: "n/a"}[r.get("first_candidate_passed")]
@@ -539,14 +588,19 @@ def main() -> int:
     parser.add_argument("--allow-remote-api", action="store_true")
     parser.add_argument("--require-hybrid-tls", action="store_true",
                         help="Require fresh RFC 10024 TLS 1.3 key agreement before each HTTP request")
-    parser.add_argument("--smoke-test", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--smoke-test", action="store_true")
+    mode.add_argument("--offline-controls", action="store_true",
+                      help="Run the four scripted controls over stdio without inference")
     parser.add_argument("--out-json", default="")
     parser.add_argument("--out-md", default="")
     args = parser.parse_args()
 
     repo_root = Path(args.repo_root).resolve()
-    if args.smoke_test:
-        return run_smoke_test(args.makey_bin, repo_root)
+    if args.smoke_test or args.offline_controls:
+        if args.allow_remote_api or args.tasks != "all" or args.out_md:
+            parser.error("Offline controls use fixed tasks and JSON output only")
+        return run_controls(args.makey_bin, repo_root, args.smoke_test, args.out_json)
 
     remote = validate_endpoint(args.endpoint, args.allow_remote_api)
     if args.require_hybrid_tls and urllib.parse.urlsplit(args.endpoint).scheme != "https":
@@ -557,9 +611,15 @@ def main() -> int:
     if rc != 0:
         raise RuntimeError(f"bench --list-tasks failed: {tasks_report}")
     all_tasks = tasks_report["data"]["tasks"]
+    if args.max_turns < 1:
+        parser.error("--max-turns must be positive")
     if args.tasks != "all":
         wanted = {t.strip() for t in args.tasks.split(",") if t.strip()}
+        if wanted.difference(t["id"] for t in all_tasks):
+            parser.error("Unknown benchmark task ID")
         all_tasks = [t for t in all_tasks if t["id"] in wanted]
+    if not all_tasks:
+        parser.error("Select at least one benchmark task")
 
     skill_path = repo_root / "skills/makey/SKILL.md"
     skill_text = skill_path.read_text(encoding="utf-8") if skill_path.is_file() else ""
