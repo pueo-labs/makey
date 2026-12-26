@@ -39,11 +39,48 @@ pub struct ParsedMesh {
     pub stats: MeshStats,
 }
 
+fn valid_shell_dimensions(spec: &MechanicalSpec) -> bool {
+    let t = spec.wall_thickness_mm;
+    // Match the clamp bounds used by the connector and button generators.
+    t.is_finite()
+        && t > 0.0
+        && spec
+            .enclosure_outer_mm
+            .iter()
+            .all(|size| size.is_finite() && t + 0.2 < size - t - 0.2)
+        && spec.connector_cutouts.iter().all(|c| {
+            c.cutout_size_mm
+                .iter()
+                .chain(&c.required_plug_clearance_mm)
+                .all(|value| value.is_finite() && *value > 0.0)
+        })
+        && spec
+            .button_openings
+            .iter()
+            .all(|b| b.diameter_mm.is_finite() && b.diameter_mm > 0.0)
+}
+
+fn supported_face(face: &str) -> bool {
+    matches!(
+        face,
+        "front_x_min" | "back_x_max" | "left_y_min" | "right_y_max" | "top_z_max"
+    )
+}
+
 /// Generates watertight manifold enclosure triangles from `MechanicalSpec`.
 /// Outer shell is `[0..W] x [0..D] x [0..H]` with wall thickness `t`, internal
 /// cavity `[t..W-t] x [t..D-t] x [t..H-t]`, and real through-wall openings
 /// punched for every `ConnectorCutout` and `ButtonOpening`.
+/// Returns no triangles for invalid shell or aperture dimensions or unsupported faces.
 pub fn generate_enclosure_triangles(spec: &MechanicalSpec) -> Vec<Triangle> {
+    if !valid_shell_dimensions(spec)
+        || spec
+            .connector_cutouts
+            .iter()
+            .any(|c| !supported_face(&c.face))
+    {
+        return Vec::new();
+    }
     let [w, d, h] = spec.enclosure_outer_mm;
     let t = spec.wall_thickness_mm;
 
@@ -436,6 +473,11 @@ pub fn sync_enclosure_artifacts(
     manifest: &ProjectManifest,
 ) -> MakeyResult<()> {
     let tris = generate_enclosure_triangles(&manifest.mechanical);
+    if tris.is_empty() {
+        return Err(MakeyError::InvalidInput(
+            "Cannot generate enclosure. Check wall clearance, opening dimensions and connector faces.".to_string(),
+        ));
+    }
 
     if let Some(rel) = &manifest.artifacts.enclosure_scad {
         let p = sandbox.resolve(Path::new(rel))?;
@@ -1115,12 +1157,12 @@ pub fn verify_cad(
         && spec.print_tolerance_mm >= 0.0
         && spec.cnc_tolerance_mm.is_finite()
         && spec.cnc_tolerance_mm >= 0.0;
-    if !dims_valid {
+    if !dims_valid || !valid_shell_dimensions(spec) {
         report.push_diag(Diagnostic {
             severity: Severity::Error,
             code: "CAD_INVALID_DIMENSION".to_string(),
             design_object: "mechanical".to_string(),
-            message: "Mechanical specification contains non-finite, negative, or zero dimensions."
+            message: "Invalid dimensions or insufficient space between enclosure walls."
                 .to_string(),
             evidence: format!(
                 "board={:?} outer={:?} wall={}",
@@ -1213,7 +1255,15 @@ pub fn verify_cad(
         }
     }
 
-    let mut parsed_primary: Option<ParsedMesh> = None;
+    // Check manifest geometry once, even if no mesh has been supplied.
+    let ports: Vec<_> = spec
+        .connector_cutouts
+        .iter()
+        .filter_map(|cutout| {
+            verify_cutout_clearance(cutout, spec, report).map(|center| (cutout, center))
+        })
+        .collect();
+    let mut primary_stats = None;
     for rel in [
         &manifest.artifacts.enclosure_stl,
         &manifest.artifacts.enclosure_3mf,
@@ -1254,30 +1304,34 @@ pub fn verify_cad(
                 break;
             }
         }
-        if parsed_primary.is_none() {
-            parsed_primary = Some(mesh);
+        for &(cutout, center) in &ports {
+            verify_port_mesh_clearance(cutout, center, spec, &mesh, rel, report);
         }
-    }
-
-    for cutout in &spec.connector_cutouts {
-        verify_cutout_clearance(cutout, spec, parsed_primary.as_ref(), report);
-    }
-
-    if let Some(m) = parsed_primary.as_ref() {
         for btn in &spec.button_openings {
-            verify_button_mesh_clearance(btn, spec, m, report);
+            verify_button_mesh_clearance(btn, spec, &mesh, rel, report);
         }
+        primary_stats.get_or_insert(mesh.stats);
     }
-
-    Ok(parsed_primary.map(|m| m.stats))
+    Ok(primary_stats)
 }
 
 fn verify_cutout_clearance(
     cutout: &ConnectorCutout,
     spec: &MechanicalSpec,
-    mesh: Option<&ParsedMesh>,
     report: &mut EvidenceReport,
-) {
+) -> Option<[f64; 2]> {
+    if !supported_face(&cutout.face) {
+        report.push_diag(Diagnostic {
+            severity: Severity::Error,
+            code: "CAD_UNSUPPORTED_FACE".to_string(),
+            design_object: cutout.name.clone(),
+            message: format!("Unknown connector face '{}'.", cutout.face),
+            evidence: "No wall projection for this face".to_string(),
+            remediation: "Choose front_x_min, back_x_max, left_y_min, right_y_max or top_z_max."
+                .to_string(),
+        });
+        return None;
+    }
     let [px, py, pz] = cutout.port_center_mm;
     let [cx, cy, cz] = cutout.cutout_center_mm;
     let [cw, ch] = cutout.cutout_size_mm;
@@ -1286,7 +1340,6 @@ fn verify_cutout_clearance(
     let (u_err, v_err, u_port, v_port) = match cutout.face.as_str() {
         "front_x_min" | "back_x_max" => ((py - cy).abs(), (pz - cz).abs(), py, pz),
         "left_y_min" | "right_y_max" => ((px - cx).abs(), (pz - cz).abs(), px, pz),
-        "top_z_max" => ((px - cx).abs(), (py - cy).abs(), px, py),
         _ => ((px - cx).abs(), (py - cy).abs(), px, py),
     };
     let half_slack_u = (cw - rw) * 0.5 - spec.print_tolerance_mm;
@@ -1304,37 +1357,46 @@ fn verify_cutout_clearance(
             evidence: format!("center_offset=({u_err:.2}, {v_err:.2})mm, slack=({half_slack_u:.2}, {half_slack_v:.2})mm"),
             remediation: "Center cutout on port coordinates and enlarge aperture for cable boot + print tolerance.".to_string(),
         });
-        return;
+        return None;
     }
+    Some([u_port, v_port])
+}
 
-    if let Some(m) = mesh {
-        let wall = spec.wall_thickness_mm;
-        let samples_u = [u_port - rw * 0.35, u_port, u_port + rw * 0.35];
-        let samples_v = [v_port - rh * 0.35, v_port, v_port + rh * 0.35];
-        for &su in &samples_u {
-            for &sv in &samples_v {
-                if ray_hits_face_wall(
-                    &m.triangles,
-                    &cutout.face,
-                    su,
-                    sv,
-                    spec.enclosure_outer_mm,
-                    wall,
-                ) {
-                    report.push_diag(Diagnostic {
-                        severity: Severity::Error,
-                        code: "CAD_PORT_OBSTRUCTED".to_string(),
-                        design_object: cutout.name.clone(),
-                        message: format!(
-                            "Parsed 3D mesh obstructs port '{}' ({}) ray at ({su:.2}, {sv:.2}) mm.",
-                            cutout.name, cutout.face
-                        ),
-                        evidence: "STL/3MF wall triangle intersects plug corridor".to_string(),
-                        remediation: "Re-export STL/3MF after fixing port cutout alignment."
-                            .to_string(),
-                    });
-                    return;
-                }
+fn verify_port_mesh_clearance(
+    cutout: &ConnectorCutout,
+    [u_port, v_port]: [f64; 2],
+    spec: &MechanicalSpec,
+    m: &ParsedMesh,
+    path: &str,
+    report: &mut EvidenceReport,
+) {
+    let [rw, rh] = cutout.required_plug_clearance_mm;
+    let wall = spec.wall_thickness_mm;
+    let samples_u = [u_port - rw * 0.35, u_port, u_port + rw * 0.35];
+    let samples_v = [v_port - rh * 0.35, v_port, v_port + rh * 0.35];
+    for &su in &samples_u {
+        for &sv in &samples_v {
+            if ray_hits_face_wall(
+                &m.triangles,
+                &cutout.face,
+                su,
+                sv,
+                spec.enclosure_outer_mm,
+                wall,
+            ) {
+                report.push_diag(Diagnostic {
+                    severity: Severity::Error,
+                    code: "CAD_PORT_OBSTRUCTED".to_string(),
+                    design_object: cutout.name.clone(),
+                    message: format!(
+                        "Parsed 3D mesh obstructs port '{}' ({}) ray at ({su:.2}, {sv:.2}) mm.",
+                        cutout.name, cutout.face
+                    ),
+                    evidence: format!("{path} wall triangle intersects plug corridor"),
+                    remediation: "Re-export STL/3MF after fixing port cutout alignment."
+                        .to_string(),
+                });
+                return;
             }
         }
     }
@@ -1344,6 +1406,7 @@ fn verify_button_mesh_clearance(
     btn: &ButtonOpening,
     spec: &MechanicalSpec,
     mesh: &ParsedMesh,
+    path: &str,
     report: &mut EvidenceReport,
 ) {
     let r = (btn.diameter_mm * 0.5).max(0.5);
@@ -1372,7 +1435,7 @@ fn verify_button_mesh_clearance(
                     "Parsed 3D mesh obstructs button aperture '{}' at ({sx:.2}, {sy:.2}) mm.",
                     btn.name
                 ),
-                evidence: "top wall triangle intersects button corridor".to_string(),
+                evidence: format!("{path} top wall triangle intersects button corridor"),
                 remediation: "Regenerate enclosure STL/3MF with matching button opening."
                     .to_string(),
             });
