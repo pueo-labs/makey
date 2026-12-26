@@ -2,7 +2,7 @@
 
 An idea-to-physical-prototype workbench for makers, engineers, and agentic systems. Sketch an idea, evaluate off-the-shelf alternatives before building custom hardware, verify electrical/mechanical/fabrication artifacts independently, and package a deterministic, vendor-ready bundle at `$0` external cost.
 
-> **Current Status (`v0.3.1` — Public MIT Release):** Hardened offline CLI (`makey`), bounded stdio MCP server (`makey mcp`), portable agent skill (`skills/makey/SKILL.md`), data-driven dev-board catalog (`makey catalog`), footprint-transform & layer-aware EDA/CAD/bundle verifiers, `.stl`/`.3mf`/`.obj`/`.step` + fiducial-calibrated photo-to-CAD (`part.scad`, `part.py`, `part.step`, optional `meshroom_batch`), headless `bambu-studio` CLI 3MF slicing + `SLICER_PRINTABILITY_WARNING`, dated `parts_availability` estimates, zero-dep MCP agent benchmark driver (`scripts/run_agent_bench.py`), and `ubuntu-latest` CI (including live `openscad` + `freecadcmd` STEP checks) are implemented and verified. Live LLM comparative runs (`#5`), KiCad DRC (`kicad-cli` when absent locally), and physical bench bring-up remain gated outside automated CI.
+> **Current Status (`v0.3.2`, Public MIT Release):** Hardened offline CLI (`makey`), bounded stdio MCP server (`makey mcp`), portable agent skill (`skills/makey/SKILL.md`), data-driven dev-board catalog (`makey catalog`), footprint-transform & layer-aware EDA/CAD/bundle verifiers, `.stl`/`.3mf`/`.obj`/`.step` + fiducial-calibrated photo-to-CAD (`part.scad`, `part.py`, `part.step`, optional `meshroom_batch`), headless `bambu-studio` CLI 3MF slicing + `SLICER_PRINTABILITY_WARNING`, dated `parts_availability` estimates, zero-dep MCP agent benchmark driver (`scripts/run_agent_bench.py`), and `ubuntu-latest` CI (including live `openscad` + `freecadcmd` STEP checks) are implemented and verified. Live LLM comparative runs (`#5`), KiCad DRC (`kicad-cli` when absent locally), and physical bench bring-up remain gated outside automated CI.
 
 ## What makes it useful
 
@@ -48,3 +48,18 @@ cargo run -q -p makey-cli -- --project-root fixtures/fleet-lantern/custom-carrie
 - [Baseline Scorecard](docs/benchmarks/baseline-scorecard.md) & [Comparative Scorecard (Issue #5)](docs/benchmarks/comparative-scorecard.md)
 - [Research Notes](docs/research.md) & [Experiment Backlog](docs/experiments.md)
 - [Portable Agent Skill](skills/makey/SKILL.md) — Model-agnostic agent instructions for Codex, Claude, and local harnesses
+
+## Optional hybrid TLS for model benchmarks
+
+With Python 3.15 and a compatible OpenSSL build, pass `--require-hybrid-tls` to
+`scripts/run_agent_bench.py` with an HTTPS endpoint. Remote destinations still
+require `--allow-remote-api` and separate authorization. Each request checks a
+fresh, certificate-verified TLS 1.3 connection for a group defined in
+[RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html) before sending HTTP
+headers or task content. Unsupported runtimes and classical-only peers fail
+closed. There is no automatic compatibility retry. Omitting this flag allows
+the standard TLS defaults for HTTPS and local HTTP for loopback benchmarks.
+
+This verifies key agreement up to the TLS terminator. It does not establish
+post-quantum certificate authentication, origin forwarding protection, model
+privacy or protection of stored records. The smoke test is entirely offline.

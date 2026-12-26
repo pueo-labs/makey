@@ -94,3 +94,113 @@ class BenchmarkIntegration(unittest.TestCase):
             self.assertEqual(result["tool_call_count"], 2)
             self.assertEqual(result["rework_count"], 1)
             self.assertIn(result["task_id"], markdown.read_text(encoding="utf-8"))
+
+class HybridAdmission(unittest.TestCase):
+    @patch("http.client.HTTPSConnection")
+    @patch("ssl.create_default_context")
+    def test_admission_on_request_socket(self, default, tls):
+        conn = tls.return_value
+        resp = conn.getresponse.return_value.__enter__.return_value
+        resp.status = 200
+        resp.read.return_value = b"{}"
+        for group, version, reused in [
+            ("X25519", "TLSv1.3", False), (None, "TLSv1.3", False),
+            ("X25519MLKEM768", "TLSv1.2", False), ("X25519MLKEM768", "TLSv1.3", True),
+            ("X25519MLKEM768", "TLSv1.3", False),
+        ]:
+            conn.reset_mock()
+            conn.sock.version.return_value = version
+            conn.sock.group.return_value = group
+            conn.sock.session_reused = reused
+
+            def send():
+                return chat_completion("https://example.invalid", "m", [], [], "dummy",
+                                       allow_remote=True, require_hybrid=True)
+
+            if group == "X25519MLKEM768" and version == "TLSv1.3" and not reused:
+                self.assertEqual(send(), {})
+                self.assertEqual(conn.request.call_args.args[3]["Authorization"], "Bearer dummy")
+                self.assertFalse(conn.auto_open)
+            else:
+                with self.assertRaises(RuntimeError):
+                    send()
+                conn.request.assert_not_called()
+            conn.connect.assert_called_once()
+            conn.close.assert_called_once()
+        self.assertEqual(default.return_value.minimum_version, ssl.TLSVersion.TLSv1_3)
+
+    @patch("http.client.HTTPSConnection")
+    @patch("ssl.create_default_context", return_value=object())
+    def test_unsupported(self, default, tls):
+        with self.assertRaises(RuntimeError):
+            chat_completion("https://localhost", "m", [], [], require_hybrid=True)
+        tls.assert_not_called()
+        with self.assertRaises(SystemExit):
+            chat_completion("http://localhost", "m", [], [], require_hybrid=True)
+
+    @unittest.skipUnless(hasattr(ssl.SSLContext, "set_groups"), "Requires Python 3.15")
+    def test_loopback_handshakes(self):
+        import shutil
+        import socket
+        import subprocess
+        import tempfile
+        from concurrent.futures import ThreadPoolExecutor
+        from pathlib import Path
+
+        from run_agent_bench import HYBRID_GROUPS
+
+        openssl = shutil.which("openssl")
+        if not openssl or not set(HYBRID_GROUPS) <= set(ssl.create_default_context().get_groups()):
+            self.skipTest("Requires OpenSSL CLI and RFC 10024 support")
+        with tempfile.TemporaryDirectory() as tmp:
+            cert = str(Path(tmp) / "cert.pem")
+            key = str(Path(tmp) / "key.pem")
+            subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                            "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+                            "-days", "1", "-keyout", key, "-out", cert], check=True, capture_output=True)
+            for group in (*HYBRID_GROUPS, "X25519"):
+                with self.subTest(group=group), socket.socket() as listener:
+                    listener.bind(("127.0.0.1", 0))
+                    listener.listen(1)
+                    listener.settimeout(5)
+                    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                    server.load_cert_chain(cert, key)
+                    server.set_groups(group)
+                    client = ssl.create_default_context(cafile=cert)
+
+                    def serve(server=server):
+                        with listener.accept()[0] as peer:
+                            peer.settimeout(5)
+                            try:
+                                with server.wrap_socket(peer, server_side=True) as stream:
+                                    data = b""
+                                    while b"\r\n\r\n" not in data:
+                                        chunk = stream.recv(4096)
+                                        if not chunk:
+                                            return None
+                                        data += chunk
+                                    headers, body = data.split(b"\r\n\r\n", 1)
+                                    size = int(headers.split(b"Content-Length: ")[1].splitlines()[0])
+                                    while len(body) < size:
+                                        chunk = stream.recv(4096)
+                                        if not chunk:
+                                            return None
+                                        body += chunk
+                                    stream.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                                    return stream.group(), headers
+                            except ssl.SSLError:
+                                return None
+
+                    url = "https://127.0.0.1:" + str(listener.getsockname()[1])
+                    with ThreadPoolExecutor(1) as pool, patch("ssl.create_default_context", return_value=client):
+                        result = pool.submit(serve)
+                        if group == "X25519":
+                            with self.assertRaises(RuntimeError):
+                                chat_completion(url, "m", [], [], timeout_s=5, require_hybrid=True)
+                            self.assertIsNone(result.result())
+                        else:
+                            self.assertEqual(chat_completion(url, "m", [], [], "dummy",
+                                                             timeout_s=5, require_hybrid=True), {})
+                            selected, headers = result.result()
+                            self.assertEqual(selected, group)
+                            self.assertNotIn(b"Authorization", headers)

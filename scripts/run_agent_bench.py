@@ -107,6 +107,20 @@ def run_cli_json(makey_bin: str, args: list[str]) -> tuple[int, dict[str, Any]]:
     return proc.returncode, json.loads(proc.stdout)
 
 
+HYBRID_GROUPS = ("X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024")
+
+
+def benchmark_context(require_hybrid: bool) -> ssl.SSLContext:
+    context = ssl.create_default_context()
+    if require_hybrid:
+        try:
+            context.minimum_version = ssl.TLSVersion.TLSv1_3
+            context.set_groups(":".join(HYBRID_GROUPS))
+        except (AttributeError, NotImplementedError, ValueError, OSError):
+            raise RuntimeError("Hybrid TLS requires a compatible Python and TLS library") from None
+    return context
+
+
 def chat_completion(
     endpoint: str,
     model: str,
@@ -114,7 +128,7 @@ def chat_completion(
     tools: list[dict[str, Any]],
     api_key: str | None = None,
     timeout_s: int = 120,
-    *, allow_remote: bool = False,
+    *, allow_remote: bool = False, require_hybrid: bool = False,
 ) -> dict[str, Any]:
     body = {
         "model": model,
@@ -126,16 +140,25 @@ def chat_completion(
     headers = {"Content-Type": "application/json"}
     remote = validate_endpoint(endpoint, allow_remote)
     url = urllib.parse.urlsplit(endpoint)
-    if remote and api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
+    if require_hybrid and url.scheme != "https":
+        raise SystemExit("Hybrid TLS requires an HTTPS endpoint")
     # A single direct request keeps loopback off proxies and never follows redirects.
     if url.scheme == "https":
         conn = http.client.HTTPSConnection(
-            url.hostname, url.port, timeout=timeout_s, context=ssl.create_default_context()
+            url.hostname, url.port, timeout=timeout_s, context=benchmark_context(require_hybrid)
         )
     else:
         conn = http.client.HTTPConnection(url.hostname, url.port, timeout=timeout_s)
     try:
+        if require_hybrid:
+            conn.connect()
+            conn.auto_open = False
+            sock = conn.sock
+            if (sock is None or sock.version() != "TLSv1.3" or sock.session_reused
+                    or not callable(getattr(sock, "group", None)) or sock.group() not in HYBRID_GROUPS):
+                raise RuntimeError("Fresh hybrid TLS key agreement was not verified")
+        if remote and api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
         conn.request("POST", url.path or "/", json.dumps(body).encode(), headers)
         with conn.getresponse() as response:
             if not 200 <= response.status < 300:
@@ -259,7 +282,7 @@ def run_single_task(
     max_turns: int,
     api_key: str | None,
     skill_text: str,
-    allow_remote: bool = False,
+    allow_remote: bool = False, require_hybrid: bool = False,
 ) -> dict[str, Any]:
     t0 = time.monotonic()
     rework_count = 0
@@ -311,7 +334,8 @@ def run_single_task(
             ]
 
             for _turn in range(max_turns):
-                resp = chat_completion(endpoint, model, messages, oa_tools, api_key=api_key, allow_remote=allow_remote)
+                resp = chat_completion(endpoint, model, messages, oa_tools, api_key=api_key,
+                                       allow_remote=allow_remote, require_hybrid=require_hybrid)
                 usage = resp.get("usage") or {}
                 prompt_tokens += int(usage.get("prompt_tokens", 0) or 0)
                 completion_tokens += int(usage.get("completion_tokens", 0) or 0)
@@ -455,6 +479,8 @@ def main() -> int:
     parser.add_argument("--tasks", default="all")
     parser.add_argument("--max-turns", type=int, default=10)
     parser.add_argument("--allow-remote-api", action="store_true")
+    parser.add_argument("--require-hybrid-tls", action="store_true",
+                        help="Require fresh RFC 10024 TLS 1.3 key agreement before each HTTP request")
     parser.add_argument("--smoke-test", action="store_true")
     parser.add_argument("--out-json", default="")
     parser.add_argument("--out-md", default="")
@@ -465,6 +491,8 @@ def main() -> int:
         return run_smoke_test(args.makey_bin, repo_root)
 
     remote = validate_endpoint(args.endpoint, args.allow_remote_api)
+    if args.require_hybrid_tls and urllib.parse.urlsplit(args.endpoint).scheme != "https":
+        parser.error("--require-hybrid-tls requires HTTPS")
     api_key = os.environ.get("OPENAI_API_KEY") if remote else None
 
     rc, tasks_report = run_cli_json(args.makey_bin, ["--project-root", str(repo_root), "bench", "--list-tasks", "--json"])
@@ -489,6 +517,7 @@ def main() -> int:
             api_key,
             skill_text,
             allow_remote=args.allow_remote_api,
+            require_hybrid=args.require_hybrid_tls,
         )
         for task in all_tasks
     ]
