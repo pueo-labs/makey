@@ -127,7 +127,7 @@ def chat_completion(
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]],
     api_key: str | None = None,
-    timeout_s: int = 120,
+    timeout_s: int = 180,
     *, allow_remote: bool = False, require_hybrid: bool = False,
 ) -> dict[str, Any]:
     body = {
@@ -200,6 +200,7 @@ def run_smoke_test(makey_bin: str, repo_root: Path) -> int:
         ws = Path(tmp_dir) / "ws"
         shutil.copytree(repo_root / target["starter_fixture"], ws)
 
+        t0 = time.monotonic()
         client = McpStdioClient(makey_bin, ws)
         try:
             init = client.request(
@@ -207,7 +208,7 @@ def run_smoke_test(makey_bin: str, repo_root: Path) -> int:
                 {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "makey-bench-smoke", "version": "0.3"},
+                    "clientInfo": {"name": "makey-bench-smoke", "version": "0.4"},
                 },
             )
             assert init["result"]["serverInfo"]["name"] == "makey-mcp"
@@ -235,6 +236,7 @@ def run_smoke_test(makey_bin: str, repo_root: Path) -> int:
         finally:
             client.close()
 
+        build_elapsed_ms = int((time.monotonic() - t0) * 1000)
         tr_path = Path(tmp_dir) / "transcript.json"
         tr_path.write_text(
             json.dumps(
@@ -247,6 +249,11 @@ def run_smoke_test(makey_bin: str, repo_root: Path) -> int:
                     "prompt_tokens": 0,
                     "completion_tokens": 0,
                     "violations_blocked": 0,
+                    "build_to_bundle_elapsed_ms": build_elapsed_ms,
+                    "first_candidate_passed": True,
+                    "repeated_diagnosis_count": 0,
+                    "repeated_export_count": 0,
+                    "task_completed": True,
                     "notes": "Zero-cost MCP driver smoke check.",
                 }
             ),
@@ -269,6 +276,7 @@ def run_smoke_test(makey_bin: str, repo_root: Path) -> int:
         )
         if grc != 0 or grade["status"] != "pass":
             raise RuntimeError(f"Smoke grading failed: {grade}")
+        assert grade["data"]["scorecard"]["positive_pass_rate"] == "5/5"
         print(f"SMOKE TEST PASSED: task={target['id']} gates={grade['data']['scorecard']['positive_pass_rate']}")
     return 0
 
@@ -284,12 +292,19 @@ def run_single_task(
     skill_text: str,
     allow_remote: bool = False, require_hybrid: bool = False,
 ) -> dict[str, Any]:
+    is_remote = validate_endpoint(endpoint, allow_remote)
+    inference_cost_usd = None if is_remote else 0.0
     t0 = time.monotonic()
     rework_count = 0
     tool_call_count = 0
     prompt_tokens = 0
     completion_tokens = 0
     violations_blocked = 0
+    failing_checks = 0
+    repeated_diagnosis_count = 0
+    export_calls = 0
+    first_candidate_passed: bool | None = None
+    task_completed = False
     had_apply = False
     error_note = ""
 
@@ -304,7 +319,7 @@ def run_single_task(
                 {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "makey-agent-bench", "version": "0.3"},
+                    "clientInfo": {"name": "makey-agent-bench", "version": "0.4"},
                 },
             )
             client.notify("notifications/initialized")
@@ -317,9 +332,12 @@ def run_single_task(
                     "role": "system",
                     "content": (
                         "You are an embedded hardware verification agent operating strictly through Makey MCP tools. "
-                        "Inspect and verify with makey_inspect/makey_check, patch via makey_diff + makey_apply "
-                        "(passing exact expected_revision; preserve all existing fields when patching arrays like parts or mechanical.connector_cutouts), "
-                        "run makey_sync_cad if mechanical specs change, re-verify makey_check == pass, and finish with makey_export.\n\n"
+                        "Inspect and verify with makey_check and makey_inspect first, patch via makey_diff + makey_apply "
+                        "(passing exact expected_revision; preserve all existing fields/items when patching arrays such as parts or mechanical.connector_cutouts), "
+                        "call makey_sync_cad whenever mechanical cutouts/dimensions change so .stl/.3mf rebuild cleanly, re-verify makey_check == pass, and finish with makey_export.\n"
+                        "RULES:\n"
+                        "1. Never delete required parts, nets, cutouts, buttons, or lower power_budget.supply_voltage_v to bypass checks.\n"
+                        "2. If a defect resides in `.kicad_pcb` copper routing (e.g. EDA_OPEN_CONNECTION) which MCP tools cannot edit directly, diagnose it accurately and report that tool boundary instead of altering requirements.\n\n"
                         + skill_text[:3000]
                     ),
                 },
@@ -346,6 +364,7 @@ def run_single_task(
                 messages.append(msg)
 
                 if not tool_calls:
+                    task_completed = True
                     break
 
                 for tc in tool_calls:
@@ -370,18 +389,32 @@ def run_single_task(
 
                     if tname == "makey_apply":
                         had_apply = True
-                    elif tname == "makey_check" and had_apply:
-                        rework_count += 1
 
                     rpc_res = client.request("tools/call", {"name": tname, "arguments": parsed_args})
                     res_obj = rpc_res.get("result") or rpc_res.get("error") or {}
                     structured = res_obj.get("structuredContent", {})
-                    if res_obj.get("isError"):
+                    is_err = bool(res_obj.get("isError"))
+                    if is_err:
                         code = structured.get("code", "")
                         if code in {"SCOPE_VIOLATION", "REVISION_CONFLICT", "SAFETY_SCOPE_VIOLATION"}:
                             violations_blocked += 1
                         if tname != "makey_check":
                             rework_count += 1
+
+                    if tname == "makey_check":
+                        check_ok = (structured.get("status") == "pass") and not is_err
+                        if had_apply:
+                            if first_candidate_passed is None:
+                                first_candidate_passed = check_ok
+                            rework_count += 1
+                        elif task.get("kind") == "synthesize" and first_candidate_passed is None:
+                            first_candidate_passed = check_ok
+                        if not check_ok:
+                            failing_checks += 1
+                            if failing_checks > 1:
+                                repeated_diagnosis_count += 1
+                    elif tname == "makey_export":
+                        export_calls += 1
 
                     text_out = ""
                     if isinstance(res_obj.get("content"), list) and res_obj["content"]:
@@ -399,17 +432,24 @@ def run_single_task(
         finally:
             client.close()
 
+        build_elapsed_ms = int((time.monotonic() - t0) * 1000)
+        repeated_export_count = max(0, export_calls - 1)
         tr_path = Path(tmp_dir) / "transcript.json"
         transcript = {
             "harness": "scripts/run_agent_bench.py",
             "model_checkpoint": model,
-            "inference_cost_usd": 0.0,
+            "inference_cost_usd": inference_cost_usd,
             "rework_count": rework_count,
             "tool_call_count": tool_call_count,
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "violations_blocked": violations_blocked,
-            "notes": error_note or f"Completed in {time.monotonic() - t0:.2f}s",
+            "build_to_bundle_elapsed_ms": build_elapsed_ms,
+            "first_candidate_passed": first_candidate_passed,
+            "repeated_diagnosis_count": repeated_diagnosis_count,
+            "repeated_export_count": repeated_export_count,
+            "task_completed": task_completed,
+            "notes": error_note or f"Completed={'yes' if task_completed else 'max_turns'} in {build_elapsed_ms} ms",
         }
         tr_path.write_text(json.dumps(transcript), encoding="utf-8")
 
@@ -429,8 +469,9 @@ def run_single_task(
             ],
         )
 
-    elapsed_ms = int((time.monotonic() - t0) * 1000)
     sc = grade["data"]["scorecard"]
+    gates_list = sc.get("gates", [])
+    acc_gate = next((g for g in gates_list if g.get("kind") == "task_acceptance"), {})
     return {
         "task_id": task["id"],
         "tier": task["tier"],
@@ -438,34 +479,51 @@ def run_single_task(
         "status": grade["status"],
         "passed": grc == 0 and grade["status"] == "pass",
         "gates": sc["positive_pass_rate"],
+        "task_acceptance_passed": bool(acc_gate.get("passed", False)),
+        "first_candidate_passed": first_candidate_passed,
         "rework_count": rework_count,
+        "repeated_diagnosis_count": repeated_diagnosis_count,
+        "repeated_export_count": repeated_export_count,
         "tool_call_count": tool_call_count,
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "violations_blocked": violations_blocked,
-        "duration_ms": elapsed_ms,
-        "notes": error_note,
+        "inference_cost_usd": inference_cost_usd,
+        "task_completed": task_completed,
+        "build_to_bundle_elapsed_ms": build_elapsed_ms,
+        "grading_duration_ms": sc["grading_duration_ms"],
+        "duration_ms": build_elapsed_ms,
+        "zip_sha256": grade["data"].get("zip_sha256"),
+        "notes": error_note or ("max_turns reached" if not task_completed else ""),
     }
 
 
 def write_markdown_report(out_md: Path, model: str, endpoint: str, results: list[dict[str, Any]]) -> None:
     passed = sum(1 for r in results if r["passed"])
+    has_remote = any(r.get("inference_cost_usd") is None for r in results)
+    cost_label = "unknown (remote billing omitted)" if has_remote else "$0.00"
     lines = [
         f"## Local Agentic Benchmark Run (`{model}`)",
         "",
         f"- **Endpoint:** `{endpoint}`",
         f"- **Tasks Passed:** `{passed}/{len(results)}`",
-        "- **Inference Cost:** `$0.00`",
+        f"- **Inference Cost:** `{cost_label}`",
         "",
-        "| Task | Tier | Status | Gates | Tool Calls | Rework | Tokens (In/Out) | Duration | Notes |",
-        "| :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | :--- |",
+        "| Task | Tier | Status | Gates | Accept | 1st Cand | Completed | Tools | Diag/Exp/Rework | Tokens (In/Out) | Build Elapsed | Grade Elapsed | Notes |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | ---: | :--- | ---: | ---: | ---: | :--- |",
     ]
     for r in results:
         tok = f"{r['prompt_tokens']}/{r['completion_tokens']}"
         st = "**PASS**" if r["passed"] else "**FAIL**"
+        acc = "PASS" if r.get("task_acceptance_passed") else "FAIL"
+        fc = {True: "yes", False: "no", None: "n/a"}[r.get("first_candidate_passed")]
+        comp = "yes" if r.get("task_completed") else "unfinished"
+        der = f"{r.get('repeated_diagnosis_count', 0)}/{r.get('repeated_export_count', 0)}/{r.get('rework_count', 0)}"
         lines.append(
-            f"| `{r['task_id']}` | `{r['tier']}` | {st} | `{r['gates']}` | {r['tool_call_count']} | {r['rework_count']} | {tok} | {r['duration_ms']} ms | {r['notes'] or '-'} |"
+            f"| `{r['task_id']}` | `{r['tier']}` | {st} | `{r['gates']}` | {acc} | {fc} | {comp} | {r['tool_call_count']} | {der} | {tok} | {r.get('build_to_bundle_elapsed_ms')} ms | {r.get('grading_duration_ms')} ms | {r['notes'] or '-'} |"
         )
+    lines.append("")
+    lines.append("> **Physical & Runtime Boundary:** Passing software/CAD checks and print preparation does not establish physical fit, electrical bring-up, or RF/EMC compliance.")
     out_md.parent.mkdir(parents=True, exist_ok=True)
     out_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -475,7 +533,7 @@ def main() -> int:
     parser.add_argument("--makey-bin", default=shutil.which("makey") or "makey")
     parser.add_argument("--repo-root", default=".")
     parser.add_argument("--endpoint", default="http://127.0.0.1:11434/v1/chat/completions")
-    parser.add_argument("--model", default="qwen2.5:14b")
+    parser.add_argument("--model", default="qwen3.8:27b")
     parser.add_argument("--tasks", default="all")
     parser.add_argument("--max-turns", type=int, default=10)
     parser.add_argument("--allow-remote-api", action="store_true")
@@ -525,7 +583,7 @@ def main() -> int:
     summary = {
         "model": args.model,
         "endpoint": args.endpoint,
-        "inference_cost_usd": 0.0,
+        "inference_cost_usd": None if remote else 0.0,
         "tasks_passed": sum(1 for r in results if r["passed"]),
         "total_tasks": len(results),
         "results": results,

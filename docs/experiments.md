@@ -16,7 +16,7 @@ All physical prototypes remain `$0` software/offline fixtures unless physical br
 
 ### 3. Modular Desk Console (Tier 2 — Issue #5)
 - [tier2-desk-console](../fixtures/benchmarks/tier2-desk-console/): `ESP32-S3-DevKitC-1` (real USB-OTG supporting serial + optional TinyUSB MIDI) + SSD1306 0.96" I2C OLED + EC11 rotary encoder + 3 status LEDs + exposed debug header + two-piece enclosure specs. Verified with 2 injected Tier 2 defects ([oled-i2c-open](../fixtures/benchmarks/tier2-negatives/oled-i2c-open/), [voltage-rating-violation](../fixtures/benchmarks/tier2-negatives/voltage-rating-violation/)).
-- Offline baseline scorecard ([baseline-scorecard.md](benchmarks/baseline-scorecard.md)): `13/13` gates passing (`5/5` positive, `8/8` injected defects caught) at `$0.00` inference cost; scripted MCP repair smoke harness (`scripts/run_agent_bench.py --smoke-test`) passes `4/4` gates on `tier2-repair-voltage-rating`. See [comparative-scorecard.md](benchmarks/comparative-scorecard.md).
+- Offline baseline scorecard ([baseline-scorecard.md](benchmarks/baseline-scorecard.md)): `13/13` gates passing (`5/5` positive, `8/8` injected defects caught) at `$0.00` inference cost; scripted MCP repair smoke harness (`scripts/run_agent_bench.py --smoke-test`) passes `5/5` qualified gates on `tier2-repair-voltage-rating`, and live `$0.00` local model trials (`Qwen4-35B-A3B-UD-IQ4_XS`, `qwen3.8:27b`, `gemma4:26b`) each pass `2/4` tasks with zero false passes. See [comparative-scorecard.md](benchmarks/comparative-scorecard.md).
 
 ## Future Experiment Concepts (Unbuilt)
 - **Numinous math dial:** Serial knob/button parameter dial (ESP32-C6 native USB serial prototype once host app mapping is proven).

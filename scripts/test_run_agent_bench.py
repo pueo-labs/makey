@@ -93,7 +93,23 @@ class BenchmarkIntegration(unittest.TestCase):
             self.assertFalse(result["passed"])
             self.assertEqual(result["tool_call_count"], 2)
             self.assertEqual(result["rework_count"], 1)
+            self.assertIsNotNone(result["build_to_bundle_elapsed_ms"])
+            self.assertIsNotNone(result["grading_duration_ms"])
+            self.assertTrue(result["task_completed"])
+            self.assertFalse(result["task_acceptance_passed"])
             self.assertIn(result["task_id"], markdown.read_text(encoding="utf-8"))
+
+            report_remote = Path(directory) / "remote.json"
+            argv_remote = [
+                "bench", "--makey-bin", binary, "--endpoint", "https://example.invalid/v1/chat/completions",
+                "--allow-remote-api", "--tasks", "tier2-repair-voltage-rating",
+                "--out-json", str(report_remote),
+            ]
+            with patch("sys.argv", argv_remote), patch("run_agent_bench.chat_completion", side_effect=[{"choices": [{"message": {"content": "done"}}]}]):
+                self.assertEqual(main(), 2)
+            remote_summary = json.loads(report_remote.read_text(encoding="utf-8"))
+            self.assertIsNone(remote_summary["inference_cost_usd"])
+            self.assertIsNone(remote_summary["results"][0]["inference_cost_usd"])
 
 class HybridAdmission(unittest.TestCase):
     @patch("http.client.HTTPSConnection")

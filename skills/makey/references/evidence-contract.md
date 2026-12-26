@@ -43,3 +43,5 @@ All CLI commands (`makey ... --json`) and stdio MCP tool calls (`makey mcp --pro
 | `RECON_REFERENCE_MESH_DEVIATION` | Photo-CAD | Imported reference mesh/STEP deviates beyond tolerance |
 | `RECON_LOW_RES_IMAGE` | Photo-CAD | Local capture photo below 640x480 minimum resolution |
 | `BOARD_VARIANT_MISMATCH` | Photo-CAD | Physical board measurement/module contradicts declared profile |
+| `BENCH_TASK_REQUIREMENT_MISMATCH` | Benchmark | Candidate workspace drops required board, supply rail, parts, nets, cutouts, buttons, firmware state, revision advance, or export identity |
+| `BENCH_GATE_FAILURE` | Benchmark | One or more grading/suite acceptance gates failed |

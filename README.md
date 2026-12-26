@@ -2,7 +2,7 @@
 
 An idea-to-physical-prototype workbench for makers, engineers, and agentic systems. Sketch an idea, evaluate off-the-shelf alternatives before building custom hardware, verify electrical/mechanical/fabrication artifacts independently, and package a deterministic, vendor-ready bundle at `$0` external cost.
 
-> **Current Status (`v0.3.2`, Public MIT Release):** Hardened offline CLI (`makey`), bounded stdio MCP server (`makey mcp`), portable agent skill (`skills/makey/SKILL.md`), data-driven dev-board catalog (`makey catalog`), footprint-transform & layer-aware EDA/CAD/bundle verifiers, `.stl`/`.3mf`/`.obj`/`.step` + fiducial-calibrated photo-to-CAD (`part.scad`, `part.py`, `part.step`, optional `meshroom_batch`), headless `bambu-studio` CLI 3MF slicing + `SLICER_PRINTABILITY_WARNING`, dated `parts_availability` estimates, zero-dep MCP agent benchmark driver (`scripts/run_agent_bench.py`), and `ubuntu-latest` CI (including live `openscad` + `freecadcmd` STEP checks) are implemented and verified. Live LLM comparative runs (`#5`), KiCad DRC (`kicad-cli` when absent locally), and physical bench bring-up remain gated outside automated CI.
+> **Current Status (`v0.4.0`, Public MIT Release):** Hardened offline CLI (`makey`), bounded stdio MCP server (`makey mcp`), portable agent skill (`skills/makey/SKILL.md`), data-driven dev-board catalog (`makey catalog`), footprint-transform & layer-aware EDA/CAD/bundle verifiers, `.stl`/`.3mf`/`.obj`/`.step` + fiducial-calibrated photo-to-CAD (`part.scad`, `part.py`, `part.step`, optional `meshroom_batch`), headless `bambu-studio` CLI 3MF slicing + `SLICER_PRINTABILITY_WARNING`, dated `parts_availability` estimates, requirement-qualified anti-cheat agentic benchmark grading (`TaskAcceptanceSpec`), zero-dep MCP agent benchmark driver (`scripts/run_agent_bench.py` with hybrid-TLS & comparative runs across `Qwen4-35B-A3B`, `qwen3.8:27b`, and `gemma4:26b` at `$0`), and `ubuntu-latest` CI (including live `openscad` + `freecadcmd` STEP checks) are implemented and verified. Frontier LLM comparative runs (`#5`), KiCad DRC (`kicad-cli` when absent locally), and physical bench bring-up remain gated outside automated CI.
 
 ## What makes it useful
 
@@ -28,7 +28,7 @@ cargo run -q -p makey-cli -- --project-root fixtures/fleet-lantern/custom-carrie
 cargo run -q -p makey-cli -- --project-root fixtures/fleet-lantern/custom-carrier estimate --quantity 5
 cargo run -q -p makey-cli -- --project-root fixtures/fleet-lantern/custom-carrier preview
 
-# Run the frozen offline benchmark suite (13/13 gates) and zero-dep MCP smoke harness (4/4 gates)
+# Run the frozen offline benchmark suite (13/13 gates) and zero-dep MCP smoke harness (5/5 gates)
 cargo build --workspace
 cargo run -q -p makey-cli -- --project-root . bench
 python3 scripts/run_agent_bench.py --smoke-test --makey-bin target/debug/makey --repo-root .
