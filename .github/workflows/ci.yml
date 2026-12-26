@@ -112,7 +112,7 @@ jobs:
           test "$SHA1" = "$SHA2"
 
           "$BIN" --project-root . bench --json
-          python3 -m unittest discover -s scripts -p test_run_agent_bench.py
+          python3 -B -m unittest discover -s scripts -p test_run_agent_bench.py
           python3 scripts/run_agent_bench.py --smoke-test --makey-bin "$BIN" --repo-root .
 
           if [ -n "$(git status --porcelain)" ]; then
