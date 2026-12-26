@@ -172,18 +172,35 @@ fn top_face_mesh_obstruction_and_board_capability_guard() {
         .retain(|c| c.face != "top_z_max");
     no_top_cutout_spec.button_openings.clear();
     let tris = generate_enclosure_triangles(&no_top_cutout_spec);
-    std::fs::write(
-        ws.join("cad/enclosure.stl"),
-        format_ascii_stl("obstructed", &tris),
-    )
-    .unwrap();
+    // A valid first mesh must not mask a blocked second one.
+    let sb = ProjectSandbox::new(&ws).unwrap();
+    assert_eq!(run_check(&sb).unwrap().status, CheckStatus::Pass);
     std::fs::write(
         ws.join("cad/enclosure.3mf"),
         build_3mf_bytes("obstructed", &tris).unwrap(),
     )
     .unwrap();
+    let stale = run_check(&sb).unwrap();
+    assert_eq!(stale.status, CheckStatus::Fail);
+    for code in ["CAD_PORT_OBSTRUCTED", "CAD_BUTTON_OBSTRUCTED"] {
+        let hits: Vec<_> = stale
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == code)
+            .collect();
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].evidence.contains("cad/enclosure.3mf"));
+    }
+    assert_eq!(
+        run_export(&sb, Path::new("bundle")).unwrap().status,
+        CheckStatus::Fail
+    );
 
-    let sb = ProjectSandbox::new(&ws).unwrap();
+    std::fs::write(
+        ws.join("cad/enclosure.stl"),
+        format_ascii_stl("obstructed", &tris),
+    )
+    .unwrap();
     let rep = run_check(&sb).unwrap();
     assert_eq!(rep.status, CheckStatus::Fail);
     assert!(
@@ -200,6 +217,18 @@ fn top_face_mesh_obstruction_and_board_capability_guard() {
         "expected button ray-cast obstruction on EC11_SHAFT, got {:?}",
         rep.diagnostics
     );
+
+    for code in ["CAD_PORT_OBSTRUCTED", "CAD_BUTTON_OBSTRUCTED"] {
+        let paths: Vec<_> = rep
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == code)
+            .map(|d| d.evidence.as_str())
+            .collect();
+        assert_eq!(paths.len(), 2);
+        assert!(paths.iter().any(|p| p.contains("cad/enclosure.stl")));
+        assert!(paths.iter().any(|p| p.contains("cad/enclosure.3mf")));
+    }
 
     // 2) Verify C6 + usb_midi triggers BOARD_CAPABILITY_MISMATCH
     let ws2 = tmp.path().join("ws_c6");
@@ -499,5 +528,68 @@ fn estimate_emits_dated_parts_availability_matrix() {
             .iter()
             .skip(1)
             .all(|row| row["availability_checked_date"].as_str().is_some())
+    );
+}
+
+#[test]
+fn unusable_shells_and_unsupported_faces_stop_before_writing_cad() {
+    let tmp = ScopedTempDir::new("makey_invalid_enclosure").unwrap();
+    let ws = tmp.path().join("candidate");
+    copy_dir_all(
+        &repo_root().join("fixtures/benchmarks/tier2-desk-console"),
+        &ws,
+    );
+    let sandbox = ProjectSandbox::new(&ws).unwrap();
+    let path = ws.join("makey.project.json");
+    let original: ProjectManifest = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let snapshot = || {
+        [
+            "enclosure.scad",
+            "enclosure.py",
+            "enclosure.stl",
+            "enclosure.3mf",
+        ]
+        .map(|file| std::fs::read(ws.join("cad").join(file)).unwrap())
+    };
+    let before = snapshot();
+
+    let mut thick = original.clone();
+    thick.mechanical.wall_thickness_mm = 20.0;
+    let mut face = original.clone();
+    face.mechanical.connector_cutouts[0].face = "unknown".to_string();
+    let mut plug = original.clone();
+    plug.mechanical.connector_cutouts[0].required_plug_clearance_mm[0] = 0.0;
+    let mut button = original.clone();
+    button.mechanical.button_openings[0].diameter_mm = -1.0;
+    for (code, manifest) in [
+        ("CAD_INVALID_DIMENSION", thick),
+        ("CAD_INVALID_DIMENSION", plug),
+        ("CAD_INVALID_DIMENSION", button),
+        ("CAD_UNSUPPORTED_FACE", face),
+    ] {
+        std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        let report = run_check(&sandbox).unwrap();
+        assert_eq!(report.status, CheckStatus::Fail);
+        assert_eq!(
+            report.diagnostics.iter().filter(|d| d.code == code).count(),
+            1
+        );
+        assert!(generate_enclosure_triangles(&manifest.mechanical).is_empty());
+        assert!(makey_core::cad::sync_enclosure_report(&sandbox).is_err());
+        assert_eq!(snapshot(), before);
+    }
+
+    // Manifest-only candidates still get the geometry check without mesh evidence.
+    let mut manifest = original;
+    manifest.artifacts.enclosure_stl = None;
+    manifest.artifacts.enclosure_3mf = None;
+    manifest.mechanical.connector_cutouts[0].cutout_size_mm = [0.5, 0.5];
+    std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let report = run_check(&sandbox).unwrap();
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "CAD_PORT_OBSTRUCTED")
     );
 }
