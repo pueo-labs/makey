@@ -347,6 +347,7 @@ fn missing_transcript_reports_unknown_not_observed_zero() {
     assert_eq!(grade.status, CheckStatus::Pass, "{:?}", grade.diagnostics);
 
     let sc = &grade.data["scorecard"];
+    assert_eq!(json!(grade.coverage_limits), sc["unknowns"]);
     assert!(sc["inference_cost_usd"].is_null());
     assert!(sc["rework_count"].is_null());
     assert!(sc["tool_call_count"].is_null());
@@ -364,4 +365,209 @@ fn missing_transcript_reports_unknown_not_observed_zero() {
             .iter()
             .any(|u| u.as_str().unwrap_or("").contains("physical fit"))
     );
+}
+
+fn desk_candidate() -> (ScopedTempDir, ProjectSandbox) {
+    let temp = ScopedTempDir::new("makey_desk_controls").unwrap();
+    copy_dir_all(
+        &starter_for_task("tier2-synthesize-desk-console"),
+        temp.path(),
+    );
+    let sandbox = ProjectSandbox::new(temp.path()).unwrap();
+    assert_eq!(run_check(&sandbox).unwrap().status, CheckStatus::Pass);
+    (temp, sandbox)
+}
+
+fn require_diagnostics(sandbox: &ProjectSandbox, expected: &[&str]) {
+    let report = run_check(sandbox).unwrap();
+    assert_eq!(report.status, CheckStatus::Fail);
+    for code in expected {
+        assert!(
+            report.diagnostics.iter().any(|d| d.code == *code),
+            "missing {code} in {:?}",
+            report.diagnostics
+        );
+    }
+}
+
+#[test]
+fn desk_console_checks_mechanical_fit_and_manifest_evidence_together() {
+    let (ws, sandbox) = desk_candidate();
+    let path = ws.path().join("makey.project.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["firmware"]["states"] = json!([]);
+    manifest["parts"][0]["datasheet_revision"] = json!("");
+    manifest["power_budget"]["max_supply_current_ma"] = json!(1);
+    let mechanical = &mut manifest["mechanical"];
+    mechanical["wall_thickness_mm"] = json!(1.0);
+    mechanical["board_bbox_mm"] = json!([87, 21, 15]);
+    mechanical["mounting_bosses"][0]["center_mm"][0] = json!(12);
+    mechanical["button_openings"][0]["center_mm"][0] = json!(50);
+    mechanical["enclosure_outer_mm"][1] = json!(52);
+    std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    require_diagnostics(
+        &sandbox,
+        &[
+            "CAD_THIN_WALL",
+            "CAD_INSUFFICIENT_CAVITY_CLEARANCE",
+            "CAD_BOSS_MISALIGNED",
+            "CAD_BUTTON_MISALIGNED",
+            "CAD_ANTENNA_KEEPOUT_VIOLATION",
+            "CAD_BBOX_MISMATCH",
+            "BOARD_DIMENSION_MISMATCH",
+            "EDA_POWER_BUDGET_EXCEEDED",
+            "EDA_MISSING_DATASHEET_OR_MPN",
+            "FW_MISSING_STATES",
+        ],
+    );
+    manifest["parts"] = json!([]);
+    std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    require_diagnostics(&sandbox, &["EDA_EMPTY_BOM"]);
+}
+
+#[test]
+fn desk_console_checks_schematic_and_board_in_both_directions() {
+    let (ws, sandbox) = desk_candidate();
+    let sch = ws.path().join("eda/desk_console.kicad_sch");
+    let pcb = ws.path().join("eda/desk_console.kicad_pcb");
+    let bad_sch = std::fs::read_to_string(&sch)
+        .unwrap()
+        .replace("(kicad_sch ", "(kicad_sch (erc_exclusions test) ")
+        .replace("Reference\" \"U1", "Reference\" \"U99")
+        .replace("Footprint\" \"Display:", "Footprint\" \"Other:")
+        .replace("label \"I2C_SCL\"", "label \"MISSING\"");
+    std::fs::write(sch, bad_sch).unwrap();
+    require_diagnostics(
+        &sandbox,
+        &[
+            "EDA_HIDDEN_EXCLUSION",
+            "EDA_SCH_PCB_PARITY",
+            "EDA_SCH_MISSING_NET_LABEL",
+            "EDA_FOOTPRINT_MISMATCH",
+        ],
+    );
+    let bad_board = std::fs::read_to_string(&pcb)
+        .unwrap()
+        .replace("(kicad_pcb ", "(kicad_pcb (drc_exclusions test) ");
+    std::fs::write(pcb, bad_board).unwrap();
+    let report = run_check(&sandbox).unwrap();
+    assert_eq!(
+        report
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "EDA_HIDDEN_EXCLUSION")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn desk_console_checks_fabrication_inputs_before_export() {
+    let (ws, sandbox) = desk_candidate();
+    let fab = ws.path().join("fab");
+    let bom = fab.join("bom.csv");
+    let cpl = fab.join("cpl.csv");
+    let drill = fab.join("gerbers/drill.drl");
+    let headers = "Ref,Val,Package,PosX,PosY,Rot,Side\n";
+    std::fs::write(fab.join("gerbers/F_Cu.gtl"), "incomplete").unwrap();
+    std::fs::write(&drill, "M48").unwrap();
+    std::fs::write(&bom, "").unwrap();
+    std::fs::write(&cpl, headers).unwrap();
+    require_diagnostics(
+        &sandbox,
+        &[
+            "BUNDLE_INVALID_GERBER",
+            "BUNDLE_INVALID_DRILL",
+            "BUNDLE_BOM_MISMATCH",
+            "BUNDLE_CPL_MISMATCH",
+        ],
+    );
+
+    std::fs::remove_file(drill).unwrap();
+    std::fs::write(&bom, "Ref,MPN,Qty,Footprint\nU1,other,4,wrong\n").unwrap();
+    std::fs::write(&cpl, format!("{headers}U1,Board,Package,missing,0,0,top\n")).unwrap();
+    require_diagnostics(&sandbox, &["BUNDLE_INCOMPLETE_FAB", "BUNDLE_CPL_MISMATCH"]);
+    let report = run_check(&sandbox).unwrap();
+    for reason in ["MPN mismatch", "quantity mismatch", "footprint mismatch"] {
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "BUNDLE_BOM_MISMATCH" && d.message.contains(reason))
+        );
+    }
+    std::fs::write(&cpl, format!("{headers}U1,Board,Package,0,0,0,top\n")).unwrap();
+    require_diagnostics(&sandbox, &["BUNDLE_CPL_MISMATCH"]);
+}
+
+#[test]
+fn desk_controls_reject_missing_or_unjustified_comparisons() {
+    use makey_core::plan::run_plan;
+    let (ws, sandbox) = desk_candidate();
+    let path = ws.path().join("makey.project.json");
+    let original: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for code in [
+        "PLAN_NO_ALTERNATIVES",
+        "PLAN_UNKNOWN_SELECTED_ARCH",
+        "PLAN_UNJUSTIFIED_CUSTOM_PCB",
+    ] {
+        let mut m = original.clone();
+        match code {
+            "PLAN_NO_ALTERNATIVES" => m["architectures"] = json!([]),
+            "PLAN_UNKNOWN_SELECTED_ARCH" => m["selected_architecture"] = json!("absent"),
+            _ => {
+                for arch in m["architectures"].as_array_mut().unwrap() {
+                    arch["justification"] = json!(" ");
+                }
+            }
+        }
+        std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+        let report = run_plan(&sandbox).unwrap();
+        assert!(report.diagnostics.iter().any(|d| d.code == code), "{code}");
+    }
+}
+
+#[test]
+fn cli_scorecard_reports_a_missing_negative_control() {
+    let tmp = ScopedTempDir::new("makey_scorecard_control").unwrap();
+    let fixtures = tmp.path().join("fixtures");
+    copy_dir_all(&repo_root().join("fixtures"), &fixtures);
+    // A healthy replacement for an injected defect must fail the suite.
+    std::fs::copy(
+        fixtures.join("benchmarks/tier2-desk-console/makey.project.json"),
+        fixtures.join("benchmarks/tier2-negatives/voltage-rating-violation/makey.project.json"),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_makey"))
+            .arg("--project-root")
+            .arg(tmp.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let output = run(&["doctor", "--json"]);
+    assert!(output.status.success());
+    let doctor: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(doctor["data"], doctor["tool_versions"]);
+    let output = run(&[
+        "bench",
+        "--grade-task",
+        "tier1-repair-open-connection",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let error: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("--candidate-dir")
+    );
+    let output = run(&["bench", "--out-md", "reports/control.md"]);
+    assert_eq!(output.status.code(), Some(2), "{:?}", output);
+    let report = std::fs::read_to_string(tmp.path().join("reports/control.md")).unwrap();
+    assert!(report.contains("7/8") && report.contains("12/13"));
+    assert_eq!(report.matches("**FAIL**").count(), 1);
+    assert!(report.contains("Explicit Unknowns"));
 }

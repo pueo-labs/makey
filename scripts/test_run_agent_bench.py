@@ -58,6 +58,115 @@ class BenchmarkTransport(unittest.TestCase):
             response.read.assert_not_called()
             conn.close.assert_called_once()
 
+class BenchmarkControls(unittest.TestCase):
+    def test_incomplete_usage_never_looks_free(self):
+        from run_agent_bench import add_usage
+
+        self.assertEqual(add_usage(4, 0), 4)
+        self.assertEqual(add_usage(4, 7), 11)
+        for count in [None, -1, True, 1.5, "0", 2**64 - 1]:
+            self.assertIsNone(add_usage(4, count))
+        self.assertIsNone(add_usage(None, 12))
+
+    @patch("run_agent_bench.chat_completion")
+    @patch("run_agent_bench.run_cli_json")
+    def test_invalid_selection_stops_before_inference(self, cli, model):
+        import contextlib
+        import io
+
+        from run_agent_bench import main
+
+        cli.return_value = (0, {"data": {"tasks": [{"id": "known"}]}})
+        for args in [
+            ["--tasks", ", "], ["--tasks", "unknown"], ["--tasks", "known,wrong"],
+            ["--max-turns", "0"], ["--offline-controls", "--allow-remote-api"],
+            ["--offline-controls", "--smoke-test"],
+        ]:
+            with patch("sys.argv", ["bench", *args]), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as stopped:
+                    main()
+                self.assertEqual(stopped.exception.code, 2)
+        model.assert_not_called()
+
+    @patch("run_agent_bench.chat_completion")
+    @patch("run_agent_bench.grade_candidate")
+    @patch("run_agent_bench.McpStdioClient")
+    def test_unoffered_tools_never_reach_stdio(self, mcp, grade, model):
+        import tempfile
+        from pathlib import Path
+
+        from run_agent_bench import run_single_task, to_openai_tools
+
+        tool = {"name": "makey_inspect"}
+        self.assertEqual(to_openai_tools([tool], set()), [])
+        client = mcp.return_value
+        client.request.side_effect = [{}, {"result": {"tools": [tool]}}]
+        task = {"id": "mock", "kind": "repair", "tier": "1", "prompt": "inspect",
+                "acceptance_command": "check", "allowed_mcp_tools": ["makey_check"],
+                "starter_fixture": "starter"}
+        model.side_effect = [
+            {"choices": [{"message": {"tool_calls": [
+                {"id": str(i), "function": {"name": name}}
+                for i, name in enumerate(["makey_inspect", "makey_check"])
+            ]}}], "usage": {"prompt_tokens": 5, "completion_tokens": 1}},
+            {"choices": [{"message": {"content": "done"}}], "usage": {"completion_tokens": 2}},
+        ]
+        grade.return_value = (2, {"status": "fail", "coverage_limits": [], "data": {"scorecard": {
+            "positive_pass_rate": "0/5", "grading_duration_ms": 1,
+        }}})
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "starter").mkdir()
+            result = run_single_task("unused", root, task, "http://localhost", "mock", 2, None, "")
+        self.assertEqual(client.request.call_count, 2)  # initialization and inventory only
+        self.assertEqual(result["violations_blocked"], 2)
+        self.assertIsNone(result["prompt_tokens"])
+        self.assertEqual(result["completion_tokens"], 3)
+
+    @patch("run_agent_bench.chat_completion", side_effect=AssertionError("unexpected inference"))
+    def test_all_controls_through_real_mcp_and_grader(self, model):
+        import contextlib
+        import io
+        import json
+        import os
+        import tempfile
+        from pathlib import Path
+
+        from run_agent_bench import main
+
+        binary = os.environ.get("MAKEY_TEST_BIN")
+        if not binary:
+            self.skipTest("Set MAKEY_TEST_BIN to a built Makey CLI")
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "controls.json"
+            argv = ["bench", "--makey-bin", binary, "--offline-controls", "--out-json", str(report)]
+            with patch("sys.argv", argv), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main(), 0)
+            summary = json.loads(report.read_text(encoding="utf-8"))
+        model.assert_not_called()
+        self.assertEqual(summary["controls_matched"], 4)
+        self.assertEqual(summary["candidates_passed"], 3)
+        self.assertEqual(summary["inference_requests"], 0)
+        rows = {r["task_id"]: r for r in summary["results"]}
+        copper = rows["tier1-repair-open-connection"]
+        self.assertTrue(copper["expected_rejection"])
+        self.assertFalse(copper["candidate_passed"])
+        self.assertEqual(copper["tools"], ["makey_check", "makey_inspect"])
+        self.assertIsNone(copper["zip_sha256"])
+        self.assertIsNone(copper["build_to_bundle_elapsed_ms"])
+        self.assertIsNotNone(copper["control_elapsed_ms"])
+        self.assertTrue(copper["coverage_limits"])
+        for key, code in [
+            ("tier1-repair-obstructed-port", "CAD_PORT_OBSTRUCTED"),
+            ("tier2-repair-voltage-rating", "EDA_RATING_VIOLATION"),
+        ]:
+            self.assertIn(code, rows[key]["initial_diagnostics"])
+            self.assertEqual(rows[key]["rework_count"], 1)
+            self.assertEqual(rows[key]["gates"], "5/5")
+            self.assertEqual(len(rows[key]["zip_sha256"]), 64)
+        self.assertEqual(rows["tier2-synthesize-desk-console"]["rework_count"], 0)
+
+
 class BenchmarkIntegration(unittest.TestCase):
     def test_offline_candidate_and_reports(self):
         import json
@@ -91,6 +200,9 @@ class BenchmarkIntegration(unittest.TestCase):
                 self.assertFalse(model.call_args.kwargs["allow_remote"])
             result = json.loads(report.read_text(encoding="utf-8"))["results"][0]
             self.assertFalse(result["passed"])
+            self.assertIsNone(result["prompt_tokens"])
+            self.assertIsNone(result["completion_tokens"])
+            self.assertIn("unknown/unknown", markdown.read_text(encoding="utf-8"))
             self.assertEqual(result["tool_call_count"], 2)
             self.assertEqual(result["rework_count"], 1)
             self.assertIsNotNone(result["build_to_bundle_elapsed_ms"])

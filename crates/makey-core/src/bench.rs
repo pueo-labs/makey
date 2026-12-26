@@ -546,6 +546,7 @@ pub fn grade_agent_workspace(
     let mut report =
         EvidenceReport::new("bench-grade", cand_sb.root_display(), chk.project_revision);
     report.tool_versions = probe_external_tools();
+    report.coverage_limits.clone_from(&scorecard.unknowns);
     if !acc_mismatches.is_empty() {
         report.push_diag(Diagnostic {
             severity: Severity::Error,

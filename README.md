@@ -33,9 +33,14 @@ cargo build --workspace
 cargo run -q -p makey-cli -- --project-root . bench
 python3 scripts/run_agent_bench.py --smoke-test --makey-bin target/debug/makey --repo-root .
 
+# Check all four task outcomes without a model service
+python3 scripts/run_agent_bench.py --offline-controls --makey-bin target/debug/makey --repo-root .
+
 # Launch the bounded stdio MCP server scoped strictly to a project directory
 cargo run -q -p makey-cli -- --project-root fixtures/fleet-lantern/custom-carrier mcp
 ```
+
+The [offline controls](docs/benchmarks/offline-controls.md) expect three passing candidates and one rejected open connection. The runner reports control outcomes separately from candidate passes.
 
 ## Documentation & Key Artifacts
 
