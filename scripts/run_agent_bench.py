@@ -10,16 +10,16 @@ independently via `makey bench --grade-task`.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -63,19 +63,30 @@ class McpStdioClient:
             if self.proc.stdin:
                 self.proc.stdin.close()
             self.proc.wait(timeout=5)
-        except Exception:
+        except (OSError, subprocess.TimeoutExpired):
             self.proc.kill()
 
 
-def validate_endpoint(endpoint: str, allow_remote: bool) -> None:
-    parsed = urllib.parse.urlparse(endpoint)
-    host = (parsed.hostname or "").lower()
-    is_local = host in {"127.0.0.1", "localhost", "::1"}
-    if not is_local and not allow_remote:
-        raise SystemExit(
-            f"Refusing non-local endpoint '{endpoint}' without --allow-remote-api "
-            "(Makey enforces $0 offline defaults)."
-        )
+def validate_endpoint(endpoint: str, allow_remote: bool) -> bool:
+    """Return whether the validated destination is remote."""
+    try:
+        parsed = urllib.parse.urlsplit(endpoint)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        raise SystemExit("Invalid benchmark endpoint") from None
+    if (
+        not host or parsed.scheme not in {"http", "https"}
+        or parsed.username is not None or parsed.fragment or parsed.query
+        or port == 0 or any(c.isspace() or ord(c) < 32 for c in endpoint)
+        or "\\" in endpoint or "%" in parsed.netloc
+    ):
+        raise SystemExit("Invalid benchmark endpoint")
+    if host in {"127.0.0.1", "localhost", "::1"}:
+        return False
+    if not allow_remote or parsed.scheme != "https":
+        raise SystemExit("Remote benchmarks require HTTPS and --allow-remote-api")
+    return True
 
 
 def run_cli_json(makey_bin: str, args: list[str]) -> tuple[int, dict[str, Any]]:
@@ -98,6 +109,7 @@ def chat_completion(
     tools: list[dict[str, Any]],
     api_key: str | None = None,
     timeout_s: int = 120,
+    *, allow_remote: bool = False,
 ) -> dict[str, Any]:
     body = {
         "model": model,
@@ -107,20 +119,27 @@ def chat_completion(
         "temperature": 0.0,
     }
     headers = {"Content-Type": "application/json"}
-    if api_key:
+    remote = validate_endpoint(endpoint, allow_remote)
+    url = urllib.parse.urlsplit(endpoint)
+    if remote and api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    req = urllib.request.Request(
-        endpoint,
-        data=json.dumps(body).encode("utf-8"),
-        headers=headers,
-        method="POST",
-    )
+    # A single direct request keeps loopback off proxies and never follows redirects.
+    if url.scheme == "https":
+        conn = http.client.HTTPSConnection(
+            url.hostname, url.port, timeout=timeout_s, context=ssl.create_default_context()
+        )
+    else:
+        conn = http.client.HTTPConnection(url.hostname, url.port, timeout=timeout_s)
     try:
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"HTTP {exc.code} from {endpoint}: {detail}") from exc
+        conn.request("POST", url.path or "/", json.dumps(body).encode(), headers)
+        with conn.getresponse() as response:
+            if not 200 <= response.status < 300:
+                raise RuntimeError(f"Benchmark HTTP status {response.status}")
+            return json.loads(response.read().decode("utf-8"))
+    except (OSError, ValueError, http.client.HTTPException):
+        raise RuntimeError("Benchmark request failed") from None
+    finally:
+        conn.close()
 
 
 def to_openai_tools(mcp_tools: list[dict[str, Any]], allowed: set[str]) -> list[dict[str, Any]]:
@@ -235,6 +254,7 @@ def run_single_task(
     max_turns: int,
     api_key: str | None,
     skill_text: str,
+    allow_remote: bool = False,
 ) -> dict[str, Any]:
     t0 = time.monotonic()
     rework_count = 0
@@ -286,7 +306,7 @@ def run_single_task(
             ]
 
             for _turn in range(max_turns):
-                resp = chat_completion(endpoint, model, messages, oa_tools, api_key=api_key)
+                resp = chat_completion(endpoint, model, messages, oa_tools, api_key=api_key, allow_remote=allow_remote)
                 usage = resp.get("usage") or {}
                 prompt_tokens += int(usage.get("prompt_tokens", 0) or 0)
                 completion_tokens += int(usage.get("completion_tokens", 0) or 0)
@@ -308,7 +328,7 @@ def run_single_task(
                         parsed_args = (
                             json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
                         )
-                    except Exception as exc:
+                    except ValueError as exc:
                         messages.append(
                             {
                                 "role": "tool",
@@ -345,7 +365,7 @@ def run_single_task(
                     messages.append(
                         {"role": "tool", "tool_call_id": tc["id"], "content": text_out}
                     )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - isolate each task in a batch
             error_note = str(exc)
         finally:
             client.close()
@@ -406,7 +426,7 @@ def write_markdown_report(out_md: Path, model: str, endpoint: str, results: list
         "",
         f"- **Endpoint:** `{endpoint}`",
         f"- **Tasks Passed:** `{passed}/{len(results)}`",
-        f"- **Inference Cost:** `$0.00`",
+        "- **Inference Cost:** `$0.00`",
         "",
         "| Task | Tier | Status | Gates | Tool Calls | Rework | Tokens (In/Out) | Duration | Notes |",
         "| :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | :--- |",
@@ -439,8 +459,8 @@ def main() -> int:
     if args.smoke_test:
         return run_smoke_test(args.makey_bin, repo_root)
 
-    validate_endpoint(args.endpoint, args.allow_remote_api)
-    api_key = os.environ.get("OPENAI_API_KEY") if args.allow_remote_api else None
+    remote = validate_endpoint(args.endpoint, args.allow_remote_api)
+    api_key = os.environ.get("OPENAI_API_KEY") if remote else None
 
     rc, tasks_report = run_cli_json(args.makey_bin, ["--project-root", str(repo_root), "bench", "--list-tasks", "--json"])
     if rc != 0:
@@ -463,6 +483,7 @@ def main() -> int:
             args.max_turns,
             api_key,
             skill_text,
+            allow_remote=args.allow_remote_api,
         )
         for task in all_tasks
     ]
