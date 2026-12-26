@@ -23,7 +23,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
 
@@ -112,7 +112,7 @@ jobs:
           test "$SHA1" = "$SHA2"
 
           "$BIN" --project-root . bench --json
-          python3 -B -m unittest discover -s scripts -p test_run_agent_bench.py
+          MAKEY_TEST_BIN="$BIN" python3 -B -m unittest discover -s scripts -p test_run_agent_bench.py
           python3 scripts/run_agent_bench.py --smoke-test --makey-bin "$BIN" --repo-root .
 
           if [ -n "$(git status --porcelain)" ]; then
@@ -130,7 +130,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
 

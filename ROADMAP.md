@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: **Public MIT release (`v0.3.0`) — Offline workbench core, `ubuntu-latest` OpenSCAD/FreeCAD CI checks, real local `bambu-studio` CLI slicing, `.obj`/`.step` + fiducial photo-to-CAD, and zero-dep MCP smoke benchmark harness verified at `$0`; physical bench bring-up, hardware purchases, and live LLM comparative trials remain gated on explicit authorization.**
+Status: **Public MIT release (`v0.3.1`) — Offline workbench core, `ubuntu-latest` OpenSCAD/FreeCAD CI checks, real local `bambu-studio` CLI slicing, `.obj`/`.step` + fiducial photo-to-CAD, and zero-dep MCP smoke benchmark harness verified at `$0`; physical bench bring-up, hardware purchases, and live LLM comparative trials remain gated on explicit authorization.**
 
 ## M0: determine where Makey adds value (Issues #3, #4 — closed)
 - **Done (Offline):** Inventoried KiCad CLI/IPC, Seeed KiCad MCP, `circuit-synth`, `atopile`, `CircuitForge`, FreeCAD, OpenSCAD, `build123d`, and Bambu Studio in [docs/tooling-evaluation.md](docs/tooling-evaluation.md) and [ADR-0001](docs/adr/0001-core-stack-and-evidence-contract.md). Selected Rust core + external-tool subprocess boundary (no custom PCB router or B-rep kernel rewrite; rejected BSL-1.1 `CircuitForge`).

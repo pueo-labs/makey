@@ -65,6 +65,11 @@ class McpStdioClient:
             self.proc.wait(timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             self.proc.kill()
+            self.proc.wait()
+        finally:
+            for stream in (self.proc.stdout, self.proc.stderr):
+                if stream:
+                    stream.close()
 
 
 def validate_endpoint(endpoint: str, allow_remote: bool) -> bool:

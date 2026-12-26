@@ -57,3 +57,40 @@ class BenchmarkTransport(unittest.TestCase):
             conn.request.assert_called_once()
             response.read.assert_not_called()
             conn.close.assert_called_once()
+
+class BenchmarkIntegration(unittest.TestCase):
+    def test_offline_candidate_and_reports(self):
+        import json
+        import os
+        import tempfile
+        from pathlib import Path
+
+        from run_agent_bench import main
+
+        binary = os.environ.get("MAKEY_TEST_BIN")
+        if not binary:
+            self.skipTest("Set MAKEY_TEST_BIN to a built Makey CLI")
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "summary.json"
+            markdown = report.with_suffix(".md")
+            argv = [
+                "bench", "--makey-bin", binary, "--tasks", "tier2-repair-voltage-rating",
+                "--out-json", str(report), "--out-md", str(markdown),
+            ]
+            calls = [
+                {"id": "1", "function": {"name": "makey_check", "arguments": "{"}},
+                {"id": "2", "function": {"name": "makey_check", "arguments": "{}"}},
+            ]
+            replies = [
+                {"choices": [{"message": {"tool_calls": calls}}]},
+                {"choices": [{"message": {"content": "finished"}}]},
+            ]
+            with patch("sys.argv", argv), patch("run_agent_bench.chat_completion", side_effect=replies) as model:
+                self.assertEqual(main(), 2)  # The unmodified starter cannot pass grading.
+                self.assertIsNone(model.call_args.kwargs["api_key"])
+                self.assertFalse(model.call_args.kwargs["allow_remote"])
+            result = json.loads(report.read_text(encoding="utf-8"))["results"][0]
+            self.assertFalse(result["passed"])
+            self.assertEqual(result["tool_call_count"], 2)
+            self.assertEqual(result["rework_count"], 1)
+            self.assertIn(result["task_id"], markdown.read_text(encoding="utf-8"))
