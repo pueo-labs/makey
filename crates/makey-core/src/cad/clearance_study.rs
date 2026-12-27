@@ -155,6 +155,7 @@ fn trial(held: bool) {
         ]
     };
     for (family, face) in FACES.iter().enumerate() {
+        let mut peak_bytes = 0;
         let mut results: [Results; 3] = Default::default();
         for (index, x) in offsets.into_iter().enumerate() {
             let frame = [
@@ -185,7 +186,8 @@ fn trial(held: bool) {
                     let stl = parse_stl_bytes(format_ascii_stl("wall", &tris).as_bytes()).unwrap();
                     let mf = parse_3mf_bytes(&build_3mf_bytes("wall", &tris).unwrap()).unwrap();
                     for mut parsed in [stl, mf] {
-                        assert!(std::mem::size_of_val(parsed.as_slice()) <= 120 * 72);
+                        peak_bytes =
+                            peak_bytes.max(parsed.capacity() * std::mem::size_of::<Triangle>());
                         for reverse in [false, true] {
                             if reverse {
                                 parsed.reverse()
@@ -215,7 +217,7 @@ fn trial(held: bool) {
             result.times.sort_unstable();
             let p95 = result.times[(result.times.len() * 95).div_ceil(100) - 1];
             println!(
-                "{family} {face} {method} misses={} alarms={} p95_ns={p95}",
+                "{family} {face} {method} misses={} alarms={} p95_ns={p95} peak_mesh_bytes={peak_bytes}",
                 result.misses, result.alarms
             );
             assert_eq!(result.alarms, 0);

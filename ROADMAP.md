@@ -24,3 +24,10 @@ Status: **Public MIT release (`v0.4.0`) — Offline workbench core, `ubuntu-late
 
 ## M4: learn from the experiments
 - **Open:** Generalize verified reusable board/peripheral profiles once physical bring-up reports validate tolerances and thermal/RF behavior. Released publicly under the MIT License ([LICENSE](LICENSE)).
+
+## Enclosure verification follow-up
+
+The [held-out wall study](docs/benchmarks/clearance.md) found narrow ribs
+between sampled rays. Next, test depth clipping and round export tolerances
+before replacing the production checks. This keeps internal features behind
+a port from being reported as wall obstructions.
