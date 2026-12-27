@@ -1608,3 +1608,6 @@ mod tests {
         assert_eq!(b.size_mm, [28.0, 28.0, 18.0]);
     }
 }
+
+#[cfg(test)]
+mod clearance_study;
