@@ -1362,6 +1362,8 @@ fn verify_cutout_clearance(
     Some([u_port, v_port])
 }
 
+mod corridor;
+
 fn verify_port_mesh_clearance(
     cutout: &ConnectorCutout,
     [u_port, v_port]: [f64; 2],
@@ -1370,35 +1372,25 @@ fn verify_port_mesh_clearance(
     path: &str,
     report: &mut EvidenceReport,
 ) {
-    let [rw, rh] = cutout.required_plug_clearance_mm;
-    let wall = spec.wall_thickness_mm;
-    let samples_u = [u_port - rw * 0.35, u_port, u_port + rw * 0.35];
-    let samples_v = [v_port - rh * 0.35, v_port, v_port + rh * 0.35];
-    for &su in &samples_u {
-        for &sv in &samples_v {
-            if ray_hits_face_wall(
-                &m.triangles,
-                &cutout.face,
-                su,
-                sv,
-                spec.enclosure_outer_mm,
-                wall,
-            ) {
-                report.push_diag(Diagnostic {
-                    severity: Severity::Error,
-                    code: "CAD_PORT_OBSTRUCTED".to_string(),
-                    design_object: cutout.name.clone(),
-                    message: format!(
-                        "Parsed 3D mesh obstructs port '{}' ({}) ray at ({su:.2}, {sv:.2}) mm.",
-                        cutout.name, cutout.face
-                    ),
-                    evidence: format!("{path} wall triangle intersects plug corridor"),
-                    remediation: "Re-export STL/3MF after fixing port cutout alignment."
-                        .to_string(),
-                });
-                return;
-            }
-        }
+    let corridor = corridor::Corridor::port(
+        &cutout.face,
+        spec.enclosure_outer_mm,
+        spec.wall_thickness_mm,
+        [u_port, v_port],
+        cutout.required_plug_clearance_mm,
+    );
+    if m.triangles.iter().any(|tri| corridor.intersects(tri)) {
+        report.push_diag(Diagnostic {
+            severity: Severity::Error,
+            code: "CAD_PORT_OBSTRUCTED".to_string(),
+            design_object: cutout.name.clone(),
+            message: format!(
+                "Parsed 3D mesh obstructs port '{}' ({}) in the wall.",
+                cutout.name, cutout.face
+            ),
+            evidence: format!("{path} wall triangle intersects plug corridor"),
+            remediation: "Re-export STL/3MF after fixing port cutout alignment.".to_string(),
+        });
     }
 }
 
@@ -1409,90 +1401,26 @@ fn verify_button_mesh_clearance(
     path: &str,
     report: &mut EvidenceReport,
 ) {
-    let r = (btn.diameter_mm * 0.5).max(0.5);
-    let offset = r * 0.45;
-    let samples = [
-        (btn.center_mm[0], btn.center_mm[1]),
-        (btn.center_mm[0] - offset, btn.center_mm[1]),
-        (btn.center_mm[0] + offset, btn.center_mm[1]),
-        (btn.center_mm[0], btn.center_mm[1] - offset),
-        (btn.center_mm[0], btn.center_mm[1] + offset),
-    ];
-    for &(sx, sy) in &samples {
-        if ray_hits_face_wall(
-            &mesh.triangles,
-            "top_z_max",
-            sx,
-            sy,
-            spec.enclosure_outer_mm,
-            spec.wall_thickness_mm,
-        ) {
-            report.push_diag(Diagnostic {
-                severity: Severity::Error,
-                code: "CAD_BUTTON_OBSTRUCTED".to_string(),
-                design_object: btn.name.clone(),
-                message: format!(
-                    "Parsed 3D mesh obstructs button aperture '{}' at ({sx:.2}, {sy:.2}) mm.",
-                    btn.name
-                ),
-                evidence: format!("{path} top wall triangle intersects button corridor"),
-                remediation: "Regenerate enclosure STL/3MF with matching button opening."
-                    .to_string(),
-            });
-            return;
-        }
+    let [sx, sy] = btn.center_mm;
+    let corridor = corridor::Corridor::button(
+        spec.enclosure_outer_mm,
+        spec.wall_thickness_mm,
+        btn.center_mm,
+        btn.diameter_mm,
+    );
+    if mesh.triangles.iter().any(|tri| corridor.intersects(tri)) {
+        report.push_diag(Diagnostic {
+            severity: Severity::Error,
+            code: "CAD_BUTTON_OBSTRUCTED".to_string(),
+            design_object: btn.name.clone(),
+            message: format!(
+                "Parsed 3D mesh obstructs button aperture '{}' at ({sx:.2}, {sy:.2}) mm.",
+                btn.name
+            ),
+            evidence: format!("{path} top wall triangle intersects button corridor"),
+            remediation: "Regenerate enclosure STL/3MF with matching button opening.".to_string(),
+        });
     }
-}
-
-fn ray_hits_face_wall(
-    tris: &[Triangle],
-    face: &str,
-    u: f64,
-    v: f64,
-    outer: [f64; 3],
-    wall: f64,
-) -> bool {
-    let (origin, dir) = match face {
-        "front_x_min" => ([-1.0, u, v], [1.0, 0.0, 0.0]),
-        "back_x_max" => ([outer[0] + 1.0, u, v], [-1.0, 0.0, 0.0]),
-        "left_y_min" => ([u, -1.0, v], [0.0, 1.0, 0.0]),
-        "right_y_max" => ([u, outer[1] + 1.0, v], [0.0, -1.0, 0.0]),
-        "top_z_max" => ([u, v, outer[2] + 1.0], [0.0, 0.0, -1.0]),
-        _ => return false,
-    };
-    for tri in tris {
-        if let Some(t) = ray_triangle_intersect(origin, dir, tri)
-            && t > 0.5
-            && t < 1.0 + wall + 0.5
-        {
-            return true;
-        }
-    }
-    false
-}
-
-fn ray_triangle_intersect(orig: [f64; 3], dir: [f64; 3], tri: &Triangle) -> Option<f64> {
-    let eps = 1e-7;
-    let e1 = sub(tri.v[1], tri.v[0]);
-    let e2 = sub(tri.v[2], tri.v[0]);
-    let h = cross(dir, e2);
-    let a = dot(e1, h);
-    if a.abs() < eps {
-        return None;
-    }
-    let f = 1.0 / a;
-    let s = sub(orig, tri.v[0]);
-    let u = f * dot(s, h);
-    if !(0.0..=1.0).contains(&u) {
-        return None;
-    }
-    let q = cross(s, e1);
-    let v = f * dot(dir, q);
-    if v < 0.0 || u + v > 1.0 {
-        return None;
-    }
-    let t = f * dot(e2, q);
-    if t > eps { Some(t) } else { None }
 }
 
 fn tri_normal(t: &Triangle) -> [f64; 3] {

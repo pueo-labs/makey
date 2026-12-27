@@ -97,7 +97,15 @@ impl Opening {
         !self.button() || sides.iter().all(|s| *s > 0.) || sides.iter().all(|s| *s < 0.)
     }
     fn check(self, tris: &[Triangle], method: usize) -> bool {
-        if method == 2 {
+        if method == 3 {
+            let center = [self.u, 20.];
+            let corridor = if self.button() {
+                corridor::Corridor::button(OUTER, 2., center, 8.)
+            } else {
+                corridor::Corridor::port(FACES[self.family], OUTER, 2., center, [8.; 2])
+            };
+            tris.iter().any(|tri| corridor.intersects(tri))
+        } else if method == 2 {
             tris.iter().any(|t| self.intersects(t))
         } else {
             self.rays(tris, method == 1)
@@ -156,7 +164,7 @@ fn trial(held: bool) {
     };
     for (family, face) in FACES.iter().enumerate() {
         let mut peak_bytes = 0;
-        let mut results: [Results; 3] = Default::default();
+        let mut results: [Results; 4] = Default::default();
         for (index, x) in offsets.into_iter().enumerate() {
             let frame = [
                 [-8., -8., -4.5, 8.],
@@ -192,7 +200,7 @@ fn trial(held: bool) {
                             if reverse {
                                 parsed.reverse()
                             }
-                            let mut answers = [false; 3];
+                            let mut answers = [false; 4];
                             for (method, result) in results.iter_mut().enumerate() {
                                 let start = Instant::now();
                                 let hit = std::hint::black_box(port.check(&parsed, method));
@@ -221,7 +229,7 @@ fn trial(held: bool) {
                 result.misses, result.alarms
             );
             assert_eq!(result.alarms, 0);
-            if method == 2 {
+            if method >= 2 {
                 assert_eq!(result.misses, 0)
             }
         }
@@ -279,7 +287,117 @@ fn one_export_changes() {
                 parse_stl_bytes(format_ascii_stl("wall", &tris(expected[0])).as_bytes()).unwrap();
             let mf =
                 parse_3mf_bytes(&build_3mf_bytes("wall", &tris(expected[1])).unwrap()).unwrap();
-            assert_eq!([port.check(&stl, 2), port.check(&mf, 2)], expected);
+            for method in [2, 3] {
+                assert_eq!(
+                    [port.check(&stl, method), port.check(&mf, method)],
+                    expected
+                );
+            }
+        }
+    }
+}
+
+fn ray_hits_face_wall(
+    tris: &[Triangle],
+    face: &str,
+    u: f64,
+    v: f64,
+    outer: [f64; 3],
+    wall: f64,
+) -> bool {
+    let (origin, dir) = match face {
+        "front_x_min" => ([-1.0, u, v], [1.0, 0.0, 0.0]),
+        "back_x_max" => ([outer[0] + 1.0, u, v], [-1.0, 0.0, 0.0]),
+        "left_y_min" => ([u, -1.0, v], [0.0, 1.0, 0.0]),
+        "right_y_max" => ([u, outer[1] + 1.0, v], [0.0, -1.0, 0.0]),
+        "top_z_max" => ([u, v, outer[2] + 1.0], [0.0, 0.0, -1.0]),
+        _ => return false,
+    };
+    for tri in tris {
+        if let Some(t) = ray_triangle_intersect(origin, dir, tri)
+            && t > 0.5
+            && t < 1.0 + wall + 0.5
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn ray_triangle_intersect(orig: [f64; 3], dir: [f64; 3], tri: &Triangle) -> Option<f64> {
+    let eps = 1e-7;
+    let e1 = sub(tri.v[1], tri.v[0]);
+    let e2 = sub(tri.v[2], tri.v[0]);
+    let h = cross(dir, e2);
+    let a = dot(e1, h);
+    if a.abs() < eps {
+        return None;
+    }
+    let f = 1.0 / a;
+    let s = sub(orig, tri.v[0]);
+    let u = f * dot(s, h);
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = cross(s, e1);
+    let v = f * dot(dir, q);
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = f * dot(e2, q);
+    if t > eps { Some(t) } else { None }
+}
+
+#[test]
+fn clipping_respects_depth_and_orientation() {
+    for family in 0..6 {
+        let port = Opening { family, u: 20. };
+        // Overlap in projection alone, an oblique slice, and a crossing with
+        // every vertex outside the slab (the last case requires both cuts).
+        for (points, expected) in [
+            ([[0., 0., 2.1], [0., 2., 2.1], [1., 2., 2.1]], false),
+            ([[0., 0., -0.1], [0., 2., -0.1], [1., 2., -0.1]], false),
+            ([[0., 0., 8.], [8., -1., 1.], [8., 1., 1.]], false),
+            ([[0., 0., 2.1], [8., -1., 1.], [8., 1., 1.]], true),
+            ([[0., 0., -2.], [1., -1., 4.], [1., 1., 4.]], true),
+            ([[-12., -10., 1.], [12., -10., 1.], [0., 15., 1.]], true),
+            ([[3., 3., 1.], [4., 3., 1.], [3., 4., 1.]], family != 5),
+            ([[3., 6., 1.], [6., 3., 1.], [7., 7., 1.]], false),
+            ([[1., 0., 1.], [1., 0., 2.], [1., 0., 0.]], true),
+        ] {
+            let mut tri = Triangle {
+                v: points.map(|p| port.world(p)),
+            };
+            for _ in 0..2 {
+                assert_eq!(port.check(&[tri], 3), expected, "family {family}, {tri:?}");
+                tri.v.reverse();
+            }
+        }
+    }
+}
+
+#[test]
+fn button_accepts_exported_facets_but_rejects_a_shift() {
+    let button = Opening { family: 5, u: 20. };
+    for shift in [0., 0.2] {
+        let point = |i: usize, z: f64| {
+            let a = i as f64 * std::f64::consts::TAU / 32.;
+            button.world([shift + 4. * a.cos(), 4. * a.sin(), z])
+        };
+        let mut wall = Vec::new();
+        for i in 0..32 {
+            push_quad(
+                &mut wall,
+                point(i, 0.),
+                point(i, 2.),
+                point(i + 1, 2.),
+                point(i + 1, 0.),
+            );
+        }
+        let stl = parse_stl_bytes(format_ascii_stl("round", &wall).as_bytes()).unwrap();
+        let mf = parse_3mf_bytes(&build_3mf_bytes("round", &wall).unwrap()).unwrap();
+        for parsed in [stl, mf] {
+            assert_eq!(button.check(&parsed, 3), shift > 0.)
         }
     }
 }

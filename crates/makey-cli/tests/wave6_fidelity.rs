@@ -593,3 +593,50 @@ fn unusable_shells_and_unsupported_faces_stop_before_writing_cad() {
             .any(|d| d.code == "CAD_PORT_OBSTRUCTED")
     );
 }
+
+#[test]
+fn shifted_openings_fail_even_when_all_sample_rays_are_clear() {
+    let tmp = ScopedTempDir::new("shifted_openings").unwrap();
+    let ws = tmp.path().join("ws");
+    copy_dir_all(
+        &repo_root().join("fixtures/benchmarks/tier2-desk-console"),
+        &ws,
+    );
+    let sb = ProjectSandbox::new(&ws).unwrap();
+    let manifest: ProjectManifest =
+        serde_json::from_slice(&std::fs::read(ws.join("makey.project.json")).unwrap()).unwrap();
+    let mut shifted = manifest.mechanical;
+    // Shift only the exported openings. The OLED edge intrudes by 0.2 mm.
+    let window = shifted
+        .connector_cutouts
+        .iter_mut()
+        .find(|c| c.name == "OLED_WINDOW")
+        .unwrap();
+    window.cutout_center_mm[0] += 1.2;
+    shifted.button_openings[0].center_mm[0] += 0.5;
+    let tris = generate_enclosure_triangles(&shifted);
+    std::fs::write(
+        ws.join("cad/enclosure.3mf"),
+        build_3mf_bytes("shifted", &tris).unwrap(),
+    )
+    .unwrap();
+    let report = run_check(&sb).unwrap();
+    let hits: Vec<_> = report
+        .diagnostics
+        .iter()
+        .filter(|d| {
+            matches!(
+                d.code.as_str(),
+                "CAD_PORT_OBSTRUCTED" | "CAD_BUTTON_OBSTRUCTED"
+            )
+        })
+        .collect();
+    assert_eq!(hits.len(), 2, "{hits:?}");
+    assert!(
+        hits.iter()
+            .all(|d| d.evidence.contains("cad/enclosure.3mf"))
+    );
+    for name in ["OLED_WINDOW", "EC11_SHAFT"] {
+        assert!(hits.iter().any(|d| d.design_object == name));
+    }
+}

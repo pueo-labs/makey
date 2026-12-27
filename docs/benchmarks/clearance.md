@@ -2,8 +2,9 @@
 
 Yes. The shipped sampling pattern missed 59 of 72 held-out obstructions.
 Adding more rays still missed 54. A triangle test caught all 72 in this
-restricted experiment. **The shipping verifier still samples rays.** A clean
-report cannot establish that an entire connector or button path is clear.
+restricted experiment. The original experiment is recorded below.
+The [current verifier](#depth-aware-verifier) also checks partial wall
+intersections, including triangles whose vertices all lie outside the wall.
 
 ## Reproduce
 
@@ -56,14 +57,44 @@ process overhead. Timing varies with machine load and is descriptive only.
 
 ## Decision
 
-Method 0 uses the production ray intersection with the current nine or five
+Method 0 uses the original ray intersection with the current nine or five
 sample positions. Method 1 samples a 0.9 mm grid inside the aperture.
 Method 2 rejects disjoint bounding boxes, then uses separating axes for
 squares and edge distance plus center containment for disks. It met the
 miss, false alarm and time goals on these wall sections.
 
-Keep method 2 experimental. Every triangle here already lies within the
+Method 2 remains experimental. Every triangle here already lies within the
 wall slab. Before changing production, clip arbitrary triangles to depth,
 test ribs behind the opening and angled faces, and validate the tolerance
 against exported round apertures. Projection alone can flag unrelated
 interior features. This study cannot certify physical fit or fabrication.
+
+## Depth-aware verifier
+
+Method 3 runs the production [corridor check](../../crates/makey-core/src/cad/corridor.rs).
+It clips each mesh triangle between the outer face and the inner wall plane
+before projecting it. This prevents an angled face behind the wall from
+blocking an otherwise clear port in projection. No heap allocation is needed
+for the at most five vertices after clipping. The old ray code runs only in
+the test comparison.
+
+For rectangular plugs the verifier checks the required width and height
+at the port center. For round buttons it checks the inscribed disk of the
+32-sided polygon used by the OpenSCAD exporter. Each side allows 0.01 mm
+for coordinate rounding, capped at 5% of the full span. Contact with the
+remaining region counts as an obstruction. Material in the rim allowance
+can therefore go unreported. This is independent of the design's print
+tolerance and says nothing about a cable bend, plug insertion outside the
+wall, solid containment without surface contact or actual printed fit.
+
+In the release-mode rerun the production check found all 72 held-out
+obstructions with no false alarms on 216 controls. The six p95 times, in
+table order, were 1.4, 1.5, 1.6, 1.5, 1.5 and 1.4 microseconds. Fixed rays
+took 5.4, 5.2, 5.4, 5.4, 5.3 and 2.4 microseconds in the same run. These
+cases had already been used to evaluate method 2.
+
+A separate desk-console regression changes just the 3MF file, moving the
+display cutout by 1.2 mm and the shaft by 0.5 mm. The old verifier reported
+neither obstruction. The new one identifies both by name and export path
+and leaves the valid STL alone. Separate round-trip tests check 32-sided
+button walls in both formats at zero and 0.2 mm displacement.

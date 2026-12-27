@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: **Public MIT release (`v0.4.0`) — Offline workbench core, `ubuntu-latest` OpenSCAD/FreeCAD CI checks, real local `bambu-studio` CLI slicing, `.obj`/`.step` + fiducial photo-to-CAD, qualified requirement-enforcing benchmark grading, and `$0` live local comparative runs (`Qwen4-35B-A3B`, `qwen3.8:27b`, `gemma4:26b`) verified; physical bench bring-up, hardware purchases, and authorized frontier comparative trials remain gated on explicit authorization.**
+Status: **Public MIT release (`v0.4.1`) with offline workbench core, `ubuntu-latest` OpenSCAD/FreeCAD CI checks, real local `bambu-studio` CLI slicing, `.obj`/`.step` + fiducial photo-to-CAD, qualified requirement-enforcing benchmark grading, and `$0` live local comparative runs (`Qwen4-35B-A3B`, `qwen3.8:27b`, `gemma4:26b`) verified; physical bench bring-up, hardware purchases, and authorized frontier comparative trials remain gated on explicit authorization.**
 
 ## M0: determine where Makey adds value (Issues #3, #4 — closed)
 - **Done (Offline):** Inventoried KiCad CLI/IPC, Seeed KiCad MCP, `circuit-synth`, `atopile`, `CircuitForge`, FreeCAD, OpenSCAD, `build123d`, and Bambu Studio in [docs/tooling-evaluation.md](docs/tooling-evaluation.md) and [ADR-0001](docs/adr/0001-core-stack-and-evidence-contract.md). Selected Rust core + external-tool subprocess boundary (no custom PCB router or B-rep kernel rewrite; rejected BSL-1.1 `CircuitForge`).
@@ -28,6 +28,8 @@ Status: **Public MIT release (`v0.4.0`) — Offline workbench core, `ubuntu-late
 ## Enclosure verification follow-up
 
 The [held-out wall study](docs/benchmarks/clearance.md) found narrow ribs
-between sampled rays. Next, test depth clipping and round export tolerances
-before replacing the production checks. This keeps internal features behind
-a port from being reported as wall obstructions.
+between sampled rays. The verifier now clips mesh triangles to the wall
+and checks rectangular plug corridors and round button apertures. Tests
+cover sloping faces, both depth limits and 32-sided exports. Next, compare
+independently modeled shells with different tessellation settings to check
+whether the documented inset preserves useful clearance near the rim.
