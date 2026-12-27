@@ -339,44 +339,68 @@ fn invoke_bambu_slice(
     };
 
     if out_3mf.is_file() {
-        let bytes = std::fs::read(&out_3mf).map_err(|e| e.to_string())?;
-        if let Ok(mut archive) = ZipArchive::new(std::io::Cursor::new(bytes)) {
-            for i in 0..archive.len() {
-                if let Ok(f) = archive.by_index(i)
-                    && f.name().eq_ignore_ascii_case("Metadata/slice_info.config")
-                {
-                    let mut xml = String::new();
-                    if f.take(4 * 1024 * 1024).read_to_string(&mut xml).is_ok()
-                        && let Some((g, mins, lyr)) = parse_bambu_slice_info_xml(&xml)
-                    {
-                        if let Some(ref mut m) = metrics {
-                            if g > 0.0 && m.used_g.unwrap_or(0.0) <= 0.0 {
-                                m.used_g = Some(g);
-                            }
-                            if lyr > 0 {
-                                m.layers = Some(lyr);
-                            }
-                            if m.minutes == 0 {
-                                m.minutes = mins;
-                            }
-                        } else {
-                            metrics = Some(BambuSliceMetrics {
-                                used_g: Some(g),
-                                minutes: mins,
-                                layers: (lyr > 0).then_some(lyr),
-                                wall_loops: None,
-                                infill_percent: None,
-                                warning_message: None,
-                            });
-                        }
-                    }
-                    break;
-                }
+        let file = std::fs::File::open(&out_3mf).map_err(|e| e.to_string())?;
+        supplement_slice_metrics(&mut metrics, slice_info_from_archive(file));
+    }
+    Ok(metrics)
+}
+fn supplement_slice_metrics(
+    metrics: &mut Option<BambuSliceMetrics>,
+    info: Option<(f64, u32, u32)>,
+) {
+    if let Some((g, mins, lyr)) = info {
+        if let Some(m) = metrics.as_mut() {
+            if g > 0.0 && m.used_g.unwrap_or(0.0) <= 0.0 {
+                m.used_g = Some(g);
             }
+            if lyr > 0 {
+                m.layers = Some(lyr);
+            }
+            if m.minutes == 0 {
+                m.minutes = mins;
+            }
+        } else {
+            *metrics = Some(BambuSliceMetrics {
+                used_g: Some(g),
+                minutes: mins,
+                layers: (lyr > 0).then_some(lyr),
+                wall_loops: None,
+                infill_percent: None,
+                warning_message: None,
+            });
         }
     }
+}
 
-    Ok(metrics)
+const MAX_SLICE_INFO: u64 = 4 * 1024 * 1024;
+
+// Supplement result.json only with a complete, unambiguous metadata entry.
+fn slice_info_from_archive(reader: impl Read + std::io::Seek) -> Option<(f64, u32, u32)> {
+    let mut archive = ZipArchive::new(reader).ok()?;
+    let mut info = None;
+    for i in 0..archive.len() {
+        let file = archive.by_index(i).ok()?;
+        if !file
+            .name()
+            .ok()?
+            .eq_ignore_ascii_case("Metadata/slice_info.config")
+        {
+            continue;
+        }
+        let size = file.size();
+        if info.is_some() || size > MAX_SLICE_INFO {
+            return None;
+        }
+        let mut xml = String::new();
+        file.take(MAX_SLICE_INFO + 1)
+            .read_to_string(&mut xml)
+            .ok()?;
+        if xml.len() as u64 != size {
+            return None;
+        }
+        info = Some(parse_bambu_slice_info_xml(&xml)?);
+    }
+    info
 }
 
 /// Parses Bambu Studio CLI's `result.json` output into structured slice metrics.
@@ -496,6 +520,58 @@ fn xml_attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supplement_preserves_reported_values_and_handles_absent_metadata() {
+        let mut metrics = None;
+        supplement_slice_metrics(&mut metrics, None);
+        assert!(metrics.is_none());
+        supplement_slice_metrics(&mut metrics, Some((0.0, 0, 0)));
+        assert!(metrics.as_ref().unwrap().layers.is_none());
+        supplement_slice_metrics(&mut metrics, Some((18.42, 39, 130)));
+        supplement_slice_metrics(&mut metrics, Some((6.0, 3, 0)));
+        supplement_slice_metrics(&mut metrics, None);
+        let m = metrics.unwrap();
+        assert_eq!(
+            (m.used_g, m.minutes, m.layers),
+            (Some(18.42), 39, Some(130))
+        );
+    }
+
+    #[test]
+    fn require_complete_unique_slice_metadata() {
+        use std::io::{Cursor, Write};
+        use zip::{ZipWriter, write::SimpleFileOptions};
+        let read = |entries: &[(&str, &[u8])]| {
+            let mut archive = ZipWriter::new(Cursor::new(Vec::new()));
+            for &(name, data) in entries {
+                archive
+                    .start_file(
+                        name,
+                        SimpleFileOptions::default()
+                            .compression_method(zip::CompressionMethod::Stored),
+                    )
+                    .unwrap();
+                archive.write_all(data).unwrap();
+            }
+            slice_info_from_archive(archive.finish().unwrap())
+        };
+        let name = "Metadata/slice_info.config";
+        let upper = "METADATA/SLICE_INFO.CONFIG";
+        let valid=br#"<config><metadata key="prediction" value="2340"/><metadata key="weight" value="18.42"/></config>"#;
+        assert_eq!(
+            read(&[("other", b""), (upper, valid)]),
+            Some((18.42, 39, 0))
+        );
+        assert_eq!(read(&[(name, valid), (upper, valid)]), None);
+        assert_eq!(read(&[(name, b"")]), None);
+        assert_eq!(read(&[(name, &[255])]), None);
+        let mut padded = valid.to_vec();
+        padded.resize(MAX_SLICE_INFO as usize, b' ');
+        assert!(read(&[(name, &padded)]).is_some());
+        padded.push(b' ');
+        assert!(read(&[(name, &padded)]).is_none());
+    }
 
     #[test]
     fn parses_bambu_slice_info_metadata_xml() {

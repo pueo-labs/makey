@@ -1,6 +1,12 @@
 # Roadmap
 
-Status: **Public MIT release (`v0.4.1`) with offline workbench core, `ubuntu-latest` OpenSCAD/FreeCAD CI checks, real local `bambu-studio` CLI slicing, `.obj`/`.step` + fiducial photo-to-CAD, qualified requirement-enforcing benchmark grading, and `$0` live local comparative runs (`Qwen4-35B-A3B`, `qwen3.8:27b`, `gemma4:26b`) verified; physical bench bring-up, hardware purchases, and authorized frontier comparative trials remain gated on explicit authorization.**
+Status: **Public MIT release (`v0.4.2`) with offline workbench core, `ubuntu-latest` OpenSCAD/FreeCAD CI checks, real local `bambu-studio` CLI slicing, `.obj`/`.step` + fiducial photo-to-CAD, qualified requirement-enforcing benchmark grading, and `$0` live local comparative runs (`Qwen4-35B-A3B`, `qwen3.8:27b`, `gemma4:26b`) verified; physical bench bring-up, hardware purchases, and authorized frontier comparative trials remain gated on explicit authorization.**
+
+## Archive handling in 0.4.2
+
+The ZIP reader and writer now use zip 9.10.1. The optional slicer supplement reads the archive from disk and accepts a single matching metadata entry up to 4 MiB. Ambiguous names, invalid text or oversized data leave the existing JSON metrics alone. The limit applies to the XML entry, not to the entire archive. Recheck output digests when regenerating bundles across versions because compression implementations can change.
+
+Next compare the [knob inspection card](docs/inspect-knob.md) with the original schematic using the same STL. Decide whether to expand the example based on measured interpretation errors.
 
 ## M0: determine where Makey adds value (Issues #3, #4 — closed)
 - **Done (Offline):** Inventoried KiCad CLI/IPC, Seeed KiCad MCP, `circuit-synth`, `atopile`, `CircuitForge`, FreeCAD, OpenSCAD, `build123d`, and Bambu Studio in [docs/tooling-evaluation.md](docs/tooling-evaluation.md) and [ADR-0001](docs/adr/0001-core-stack-and-evidence-contract.md). Selected Rust core + external-tool subprocess boundary (no custom PCB router or B-rep kernel rewrite; rejected BSL-1.1 `CircuitForge`).

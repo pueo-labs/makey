@@ -993,7 +993,10 @@ fn parse_3mf_bytes(bytes: &[u8]) -> MakeyResult<Vec<Triangle>> {
         let f = archive
             .by_index(i)
             .map_err(|e| MakeyError::ParseError(format!("3MF entry error: {e}")))?;
-        if f.name().ends_with(".model") {
+        if f.name()
+            .map_err(|e| MakeyError::ParseError(format!("invalid 3MF entry name: {e}")))?
+            .ends_with(".model")
+        {
             if f.size() > MAX_3MF_MODEL_BYTES {
                 return Err(MakeyError::ParseError(format!(
                     "3MF model entry exceeds {MAX_3MF_MODEL_BYTES} byte limit"
