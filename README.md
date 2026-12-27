@@ -4,6 +4,8 @@ An idea-to-physical-prototype workbench for makers, engineers, and agentic syste
 
 > **Current Status (`v0.4.1`, Public MIT Release):** Hardened offline CLI (`makey`), bounded stdio MCP server (`makey mcp`), portable agent skill (`skills/makey/SKILL.md`), data-driven dev-board catalog (`makey catalog`), footprint-transform & layer-aware EDA/CAD/bundle verifiers, `.stl`/`.3mf`/`.obj`/`.step` + fiducial-calibrated photo-to-CAD (`part.scad`, `part.py`, `part.step`, optional `meshroom_batch`), headless `bambu-studio` CLI 3MF slicing + `SLICER_PRINTABILITY_WARNING`, dated `parts_availability` estimates, requirement-qualified anti-cheat agentic benchmark grading (`TaskAcceptanceSpec`), zero-dep MCP agent benchmark driver (`scripts/run_agent_bench.py` with hybrid-TLS & comparative runs across `Qwen4-35B-A3B`, `qwen3.8:27b`, and `gemma4:26b` at `$0`), and `ubuntu-latest` CI (including live `openscad` + `freecadcmd` STEP checks) are implemented and verified. Frontier LLM comparative runs (`#5`), KiCad DRC (`kicad-cli` when absent locally), and physical bench bring-up remain gated outside automated CI.
 
+For a local comparison of measured and emitted knob dimensions, try the [optional STL inspection card](docs/inspect-knob.md) from a source checkout.
+
 ## What makes it useful
 
 - **Meet the maker where they are:** Start with off-the-shelf `ESP32-C6` / `ESP32-S3` / `RP2350` / `XIAO` development boards (`makey catalog`); design a custom carrier PCB or enclosure only when justified ([plan](crates/makey-core/src/plan.rs)).
