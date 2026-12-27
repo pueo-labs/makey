@@ -44,7 +44,9 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Run unit and integration tests
-        run: cargo test --workspace
+        run: |
+          cargo test --workspace
+          cargo test -p makey-core --example inspect_knob
 
       - name: Verify CLI end-to-end positive, negative, deterministic ZIP, benchmark & MCP smoke gates
         run: |
