@@ -1,12 +1,16 @@
 # Roadmap
 
-Status: **Public MIT release (`v0.4.2`) with offline workbench core, `ubuntu-latest` OpenSCAD/FreeCAD CI checks, real local `bambu-studio` CLI slicing, `.obj`/`.step` + fiducial photo-to-CAD, qualified requirement-enforcing benchmark grading, and `$0` live local comparative runs (`Qwen4-35B-A3B`, `qwen3.8:27b`, `gemma4:26b`) verified; physical bench bring-up, hardware purchases, and authorized frontier comparative trials remain gated on explicit authorization.**
+Status: **Public MIT release (`v0.4.3`) with offline workbench core, `ubuntu-latest` OpenSCAD/FreeCAD CI checks, real local `bambu-studio` CLI slicing, `.obj`/`.step` + fiducial photo-to-CAD, qualified requirement-enforcing benchmark grading, and `$0` live local comparative runs (`Qwen4-35B-A3B`, `qwen3.8:27b`, `gemma4:26b`) verified; physical bench bring-up, hardware purchases, and authorized frontier comparative trials remain gated on explicit authorization.**
+
+## Inspection cards and tessellation study in 0.4.3
+
+- Extended the optional [knob inspection card](docs/inspect-knob.md) (`inspect_knob`, including `--compare`) to compare directly against `out/overlay.svg` on the same STL across valid, small, large, asymmetric, planted depth mismatch, stale-digest, and unobservable negative controls (`3,878` B card vs `725` B schematic; `24.4 ms` median on Windows debug; byte-deterministic).
+- Added a companion read-only [enclosure inspection card](docs/inspect-enclosure.md) (`inspect_enclosure`) for verified projects such as `fixtures/benchmarks/tier2-desk-console` (`19,213` B SVG; `67.5 ms` median; top/front/section views from STL, verifier clearance findings, SHA-256 bindings, explicit "Physical fit unknown" label, and refusal of stale/failed/mismatched evidence). Human reader evaluation for `#12` remains open and unperformed.
+- Completed the independent-shell tessellation study in [docs/benchmarks/clearance.md](docs/benchmarks/clearance.md) across `16`, `32`, and `64` segments in STL and 3MF.
 
 ## Archive handling in 0.4.2
 
 The ZIP reader and writer now use zip 9.10.1. The optional slicer supplement reads the archive from disk and accepts a single matching metadata entry up to 4 MiB. Ambiguous names, invalid text or oversized data leave the existing JSON metrics alone. The limit applies to the XML entry, not to the entire archive. Recheck output digests when regenerating bundles across versions because compression implementations can change.
-
-Next compare the [knob inspection card](docs/inspect-knob.md) with the original schematic using the same STL. Decide whether to expand the example based on measured interpretation errors.
 
 ## M0: determine where Makey adds value (Issues #3, #4 — closed)
 - **Done (Offline):** Inventoried KiCad CLI/IPC, Seeed KiCad MCP, `circuit-synth`, `atopile`, `CircuitForge`, FreeCAD, OpenSCAD, `build123d`, and Bambu Studio in [docs/tooling-evaluation.md](docs/tooling-evaluation.md) and [ADR-0001](docs/adr/0001-core-stack-and-evidence-contract.md). Selected Rust core + external-tool subprocess boundary (no custom PCB router or B-rep kernel rewrite; rejected BSL-1.1 `CircuitForge`).
@@ -36,6 +40,11 @@ Next compare the [knob inspection card](docs/inspect-knob.md) with the original 
 The [held-out wall study](docs/benchmarks/clearance.md) found narrow ribs
 between sampled rays. The verifier now clips mesh triangles to the wall
 and checks rectangular plug corridors and round button apertures. Tests
-cover sloping faces, both depth limits and 32-sided exports. Next, compare
-independently modeled shells with different tessellation settings to check
-whether the documented inset preserves useful clearance near the rim.
+cover sloping faces, both depth limits, 32-sided exports, and independently
+modeled watertight shells at `16`, `32`, and `64` segments in both STL and
+3MF. The documented `32`-gon inradius minus `0.01 mm` inset clears unshifted
+`32`- and `64`-segment round shells (narrow `0.010` to `0.024 mm` rim band,
+catching `>= 0.015 mm` at 32 segments and `>= 0.030 mm` at 64 segments) and
+all tested rectangular wall subdivisions (`16`/`32`/`64`, catching
+`>= 0.020 mm`), while flagging coarse `16`-segment inscribed round apertures
+unless circumscribed or tessellated to `>= 32` segments.

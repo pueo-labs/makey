@@ -6,12 +6,14 @@ use makey_core::{
     sandbox::ProjectSandbox,
     schema::{CheckStatus, EvidenceReport, SCHEMA_VERSION, sha256_bytes},
 };
+use serde::Serialize;
 use std::{error::Error, fmt::Write, path::Path};
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
 const CAPTURE: &str = "capture.json";
 const TABLE: &str = "out/dimension_table.json";
 const STL: &str = "out/part.stl";
+const OVERLAY: &str = "out/overlay.svg";
 const FEATURES: [(&str, &str); 4] = [
     ("outer_diameter_mm", "Outer diameter"),
     ("height_mm", "Height"),
@@ -19,30 +21,260 @@ const FEATURES: [(&str, &str); 4] = [
     ("shaft_bore_depth_mm", "Bore depth"),
 ];
 
+#[derive(Debug, Clone, Serialize)]
+struct BaselineComparison {
+    baseline_bytes: usize,
+    card_bytes: usize,
+    baseline_fits_viewport: bool,
+    card_fits_viewport: bool,
+    baseline_uniform_scale: bool,
+    card_uniform_scale: bool,
+    baseline_shows_bore_depth: bool,
+    card_shows_bore_depth: bool,
+    baseline_has_digests: bool,
+    card_has_digests: bool,
+    card_aligned_count: usize,
+    card_different_count: usize,
+    card_byte_deterministic: bool,
+}
+
 fn main() -> Fallible<()> {
-    let root = std::env::args_os()
-        .nth(1)
-        .ok_or("Supply a fixture directory")?;
-    println!("{}", render(Path::new(&root))?);
+    let mut args = std::env::args_os().skip(1);
+    let first = args.next().ok_or("Supply a fixture directory")?;
+    if first == "--compare" {
+        let root = args
+            .next()
+            .ok_or("Supply a fixture directory after --compare")?;
+        let summary = compare_dir(Path::new(&root))?;
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+    } else {
+        println!("{}", render(Path::new(&first))?);
+    }
     Ok(())
 }
+
+fn read_bounded(sandbox: &ProjectSandbox, name: &str) -> Fallible<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(sandbox.resolve_existing(Path::new(name))?)?;
+    if !file.metadata()?.is_file() {
+        return Err("Expected a regular file".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(1_048_577).read_to_end(&mut bytes)?;
+    if bytes.len() > 1_048_576 {
+        return Err("Fixture exceeds 1 MiB per file".into());
+    }
+    Ok(bytes)
+}
+
 fn render(root: &Path) -> Fallible<String> {
     let sandbox = ProjectSandbox::new(root)?;
-    let read = |name: &str| -> Fallible<Vec<u8>> {
-        use std::io::Read;
-        let file = std::fs::File::open(sandbox.resolve_existing(Path::new(name))?)?;
-        if !file.metadata()?.is_file() {
-            return Err("Expected a regular file".into());
+    let report = serde_json::from_slice(&read_bounded(&sandbox, "report.json")?)?;
+    inspect(
+        &report,
+        &read_bounded(&sandbox, CAPTURE)?,
+        &read_bounded(&sandbox, TABLE)?,
+        &read_bounded(&sandbox, STL)?,
+    )
+}
+
+fn compare_dir(root: &Path) -> Fallible<BaselineComparison> {
+    let sandbox = ProjectSandbox::new(root)?;
+    let report: EvidenceReport = serde_json::from_slice(&read_bounded(&sandbox, "report.json")?)?;
+    let input = read_bounded(&sandbox, CAPTURE)?;
+    let table = read_bounded(&sandbox, TABLE)?;
+    let mesh = read_bounded(&sandbox, STL)?;
+    let overlay_bytes = read_bounded(&sandbox, OVERLAY)?;
+    if report.data["outputs"]["overlay_svg"] != OVERLAY
+        || report.artifact_digests.get(OVERLAY) != Some(&sha256_bytes(&overlay_bytes))
+    {
+        return Err("Baseline overlay digest does not match report".into());
+    }
+    let overlay = String::from_utf8(overlay_bytes)?;
+    compare_against_baseline(&report, &input, &table, &mesh, &overlay)
+}
+
+fn compare_against_baseline(
+    report: &EvidenceReport,
+    input: &[u8],
+    table: &[u8],
+    mesh: &[u8],
+    overlay: &str,
+) -> Fallible<BaselineComparison> {
+    let card = inspect(report, input, table, mesh)?;
+    let card_repeat = inspect(report, input, table, mesh)?;
+    let hashes = [input, table, mesh].map(sha256_bytes);
+    let (baseline_fits_viewport, baseline_uniform_scale) = analyze_baseline_svg(overlay)?;
+    let (card_fits_viewport, card_uniform_scale) = analyze_card_svg(&card)?;
+    let baseline_shows_bore_depth =
+        overlay.contains("Bore depth") || overlay.contains("Depth=") || overlay.contains("depth=");
+    let card_shows_bore_depth = card.contains("Bore depth") && card.contains("02   Axial section");
+    let baseline_has_digests = hashes.iter().any(|h| overlay.contains(h));
+    let card_has_digests = hashes.iter().all(|h| card.contains(h));
+    Ok(BaselineComparison {
+        baseline_bytes: overlay.len(),
+        card_bytes: card.len(),
+        baseline_fits_viewport,
+        card_fits_viewport,
+        baseline_uniform_scale,
+        card_uniform_scale,
+        baseline_shows_bore_depth,
+        card_shows_bore_depth,
+        baseline_has_digests,
+        card_has_digests,
+        card_aligned_count: card.matches("Aligned").count(),
+        card_different_count: card.matches("Different").count(),
+        card_byte_deterministic: card == card_repeat,
+    })
+}
+
+fn xml_attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
+    let pat = format!("{key}=\"");
+    let idx = tag.find(&pat)?;
+    let rest = &tag[idx + pat.len()..];
+    let end = rest.find('"')?;
+    Some(&rest[..end])
+}
+
+fn parse_viewbox(svg: &str) -> Fallible<[f64; 4]> {
+    let vb = xml_attr(svg, "viewBox").ok_or("Missing SVG viewBox")?;
+    let nums: Vec<f64> = vb
+        .split_whitespace()
+        .map(str::parse::<f64>)
+        .collect::<Result<_, _>>()?;
+    if nums.len() != 4 {
+        return Err("Invalid SVG viewBox".into());
+    }
+    Ok([nums[0], nums[1], nums[2], nums[3]])
+}
+
+fn analyze_baseline_svg(svg: &str) -> Fallible<(bool, bool)> {
+    let [vx, vy, vw, vh] = parse_viewbox(svg)?;
+    let mut fits = true;
+    let mut outer_circle_d = None;
+    let mut side_rect_w = None;
+    for tag in svg.split('<') {
+        if tag.starts_with("circle ") {
+            let cx: f64 = xml_attr(tag, "cx").ok_or("circle cx")?.parse()?;
+            let cy: f64 = xml_attr(tag, "cy").ok_or("circle cy")?.parse()?;
+            let r: f64 = xml_attr(tag, "r").ok_or("circle r")?.parse()?;
+            if cx - r < vx || cx + r > vx + vw || cy - r < vy || cy + r > vy + vh {
+                fits = false;
+            }
+            if outer_circle_d.is_none() {
+                outer_circle_d = Some(2.0 * r);
+            }
+        } else if tag.starts_with("rect ") && xml_attr(tag, "x").is_some() {
+            let x: f64 = xml_attr(tag, "x").ok_or("rect x")?.parse()?;
+            let y: f64 = xml_attr(tag, "y").ok_or("rect y")?.parse()?;
+            let w: f64 = xml_attr(tag, "width").ok_or("rect width")?.parse()?;
+            let h: f64 = xml_attr(tag, "height").ok_or("rect height")?.parse()?;
+            if x < vx || x + w > vx + vw || y < vy || y + h > vy + vh {
+                fits = false;
+            }
+            side_rect_w = Some(w);
         }
-        let mut bytes = Vec::new();
-        file.take(1_048_577).read_to_end(&mut bytes)?;
-        if bytes.len() > 1_048_576 {
-            return Err("Fixture exceeds 1 MiB per file".into());
-        }
-        Ok(bytes)
+    }
+    let uniform = match (outer_circle_d, side_rect_w) {
+        (Some(d), Some(w)) => (d - w).abs() <= 0.1,
+        _ => false,
     };
-    let report = serde_json::from_slice(&read("report.json")?)?;
-    inspect(&report, &read(CAPTURE)?, &read(TABLE)?, &read(STL)?)
+    Ok((fits, uniform))
+}
+
+fn path_bounds(d: &str) -> Fallible<[f64; 4]> {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut cur_x = 0.0;
+    let mut cur_y = 0.0;
+    let bytes = d.as_bytes();
+    let mut i = 0;
+    let mut cmd = b' ';
+    let next_num = |idx: &mut usize| -> Fallible<f64> {
+        while *idx < bytes.len() && (bytes[*idx].is_ascii_whitespace() || bytes[*idx] == b',') {
+            *idx += 1;
+        }
+        let start = *idx;
+        if *idx < bytes.len() && matches!(bytes[*idx], b'+' | b'-') {
+            *idx += 1;
+        }
+        while *idx < bytes.len() && (bytes[*idx].is_ascii_digit() || bytes[*idx] == b'.') {
+            *idx += 1;
+        }
+        Ok(d[start..*idx].parse::<f64>()?)
+    };
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b',') {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        if bytes[i].is_ascii_alphabetic() {
+            cmd = bytes[i];
+            i += 1;
+            if cmd == b'Z' || cmd == b'z' {
+                continue;
+            }
+        }
+        match cmd {
+            b'M' | b'L' => {
+                cur_x = next_num(&mut i)?;
+                cur_y = next_num(&mut i)?;
+            }
+            b'H' => {
+                cur_x = next_num(&mut i)?;
+            }
+            b'V' => {
+                cur_y = next_num(&mut i)?;
+            }
+            other => return Err(format!("Unsupported SVG path command '{}'", other as char).into()),
+        }
+        min_x = min_x.min(cur_x);
+        max_x = max_x.max(cur_x);
+        min_y = min_y.min(cur_y);
+        max_y = max_y.max(cur_y);
+    }
+    if !min_x.is_finite() {
+        return Err("Empty SVG path".into());
+    }
+    Ok([min_x, min_y, max_x, max_y])
+}
+
+fn analyze_card_svg(svg: &str) -> Fallible<(bool, bool)> {
+    let [vx, vy, vw, vh] = parse_viewbox(svg)?;
+    let mut bottom_bounds = None;
+    let mut section_bounds = None;
+    for tag in svg.split('<') {
+        if tag.starts_with("path ") {
+            if xml_attr(tag, "fill-rule") == Some("evenodd") {
+                let d = xml_attr(tag, "d").ok_or("bottom outline d")?;
+                bottom_bounds = Some(path_bounds(d)?);
+            } else if xml_attr(tag, "stroke").is_none() && xml_attr(tag, "fill-rule").is_none() {
+                let d = xml_attr(tag, "d").ok_or("section d")?;
+                section_bounds = Some(path_bounds(d)?);
+            }
+        }
+    }
+    let b = bottom_bounds.ok_or("Missing bottom outline path")?;
+    let s = section_bounds.ok_or("Missing axial section path")?;
+    let in_box = |r: [f64; 4], x0: f64, y0: f64, x1: f64, y1: f64| {
+        r[0] >= x0 - 0.01
+            && r[2] <= x1 + 0.01
+            && r[1] >= y0 - 0.01
+            && r[3] <= y1 + 0.01
+            && r[0] >= vx
+            && r[2] <= vx + vw
+            && r[1] >= vy
+            && r[3] <= vy + vh
+    };
+    let fits = in_box(b, 36.0, 104.0, 440.0, 364.0) && in_box(s, 440.0, 104.0, 844.0, 364.0);
+    let bottom_w = b[2] - b[0];
+    let section_w = s[2] - s[0];
+    let uniform = (bottom_w - section_w).abs() <= 0.02;
+    Ok((fits, uniform))
 }
 
 fn inspect(report: &EvidenceReport, input: &[u8], table: &[u8], mesh: &[u8]) -> Fallible<String> {
@@ -199,6 +431,30 @@ mod tests {
     use std::fs;
     const SAMPLE: &[u8] =
         include_bytes!("../../../fixtures/reconstruct/desk-knob-valid/capture.json");
+    const UNOBSERVABLE: &[u8] =
+        include_bytes!("../../../fixtures/reconstruct/desk-knob-unobservable/capture.json");
+
+    fn run_knob_case(values: [f64; 4]) -> Fallible<(ScopedTempDir, EvidenceReport)> {
+        let dir = ScopedTempDir::new("inspect-knob-case")?;
+        let root = dir.path();
+        let mut capture: Value = serde_json::from_slice(SAMPLE)?;
+        for (i, v) in values.iter().enumerate() {
+            let m = &mut capture["measurements"][i];
+            m["measured_mm"] = json!(v);
+            m["held_out"] = json!(false);
+            m["held_out_actual_mm"] = Value::Null;
+        }
+        capture["mating_part"] = Value::Null;
+        fs::write(root.join(CAPTURE), to_vec(&capture)?)?;
+        let report = run_reconstruct(
+            &ProjectSandbox::new(root)?,
+            Path::new(CAPTURE),
+            Path::new("out"),
+        )?;
+        assert_eq!(report.status, CheckStatus::Pass, "{:?}", report.diagnostics);
+        fs::write(root.join("report.json"), to_vec(&report)?)?;
+        Ok((dir, report))
+    }
 
     #[test]
     fn reconstruct_round_trip() -> Fallible<()> {
@@ -214,17 +470,135 @@ mod tests {
         let svg = render(root)?;
         assert_eq!(svg.matches("Aligned").count(), 4);
         assert!(svg.contains("28.1000 ± 0.1000"));
+        assert!(svg.contains("Physical fit unknown"));
         assert_eq!(svg, render(root)?);
+
+        let cmp = compare_dir(root)?;
+        assert!(cmp.baseline_fits_viewport);
+        assert!(cmp.card_fits_viewport);
+        assert!(!cmp.baseline_uniform_scale);
+        assert!(cmp.card_uniform_scale);
+        assert!(!cmp.baseline_shows_bore_depth);
+        assert!(cmp.card_shows_bore_depth);
+        assert!(!cmp.baseline_has_digests);
+        assert!(cmp.card_has_digests);
+        assert_eq!(cmp.card_aligned_count, 4);
+        assert_eq!(cmp.card_different_count, 0);
+        assert!(cmp.card_byte_deterministic);
+
         for name in [CAPTURE, TABLE, STL] {
             let path = root.join(name);
             let bytes = fs::read(&path)?;
             assert!(svg.contains(&sha256_bytes(&bytes)));
             fs::write(&path, b"stale")?;
             assert!(render(root).is_err());
+            assert!(compare_dir(root).is_err());
             fs::write(path, bytes)?;
         }
+        // Stale overlay digest must also be rejected by compare_dir
+        let overlay_path = root.join(OVERLAY);
+        let overlay_bytes = fs::read(&overlay_path)?;
+        fs::write(&overlay_path, b"stale overlay")?;
+        assert!(compare_dir(root).is_err());
+        fs::write(&overlay_path, overlay_bytes)?;
+
         fs::write(root.join(CAPTURE), vec![0; 1_048_577])?;
         assert!(render(root).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn compare_card_against_baseline_across_dimensions() -> Fallible<()> {
+        let cases = [
+            ("valid", [28.10, 18.05, 6.25, 10.20], true),
+            ("small", [8.0, 6.0, 2.0, 3.0], true),
+            ("large", [280.0, 180.0, 40.0, 100.0], false),
+            ("asymmetric_tall", [12.0, 80.0, 4.0, 30.0], false),
+            ("asymmetric_flat", [60.0, 12.0, 10.0, 6.0], false),
+        ];
+        for (label, dims, baseline_expected_fit) in cases {
+            let (dir, _) = run_knob_case(dims)?;
+            let cmp = compare_dir(dir.path())?;
+            assert_eq!(
+                cmp.baseline_fits_viewport, baseline_expected_fit,
+                "{label}: baseline viewport fit mismatch"
+            );
+            assert!(
+                !cmp.baseline_uniform_scale,
+                "{label}: baseline top/side scale must disagree (3.0 vs 2.5 px/mm)"
+            );
+            assert!(
+                !cmp.baseline_shows_bore_depth,
+                "{label}: baseline omits bore depth"
+            );
+            assert!(
+                !cmp.baseline_has_digests,
+                "{label}: baseline omits SHA-256 digests"
+            );
+            assert!(
+                cmp.card_fits_viewport,
+                "{label}: card must fit viewport bounds"
+            );
+            assert!(
+                cmp.card_uniform_scale,
+                "{label}: card must keep uniform scale"
+            );
+            assert!(cmp.card_shows_bore_depth);
+            assert!(cmp.card_has_digests);
+            assert_eq!(cmp.card_aligned_count, 4, "{label}");
+            assert_eq!(cmp.card_different_count, 0, "{label}");
+            assert!(cmp.card_byte_deterministic, "{label}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn compare_planted_depth_mismatch_against_baseline() -> Fallible<()> {
+        let (dir_ok, _) = run_knob_case([28.0, 18.0, 6.0, 10.0])?;
+        let (dir_clamped, _) = run_knob_case([28.0, 18.0, 6.0, 20.0])?;
+
+        let overlay_ok = fs::read_to_string(dir_ok.path().join(OVERLAY))?;
+        let overlay_clamped = fs::read_to_string(dir_clamped.path().join(OVERLAY))?;
+        // Baseline schematic ignores bore depth completely and is byte-identical.
+        assert_eq!(overlay_ok, overlay_clamped);
+
+        let card_ok = render(dir_ok.path())?;
+        let card_clamped = render(dir_clamped.path())?;
+        assert_ne!(card_ok, card_clamped);
+        assert!(card_clamped.contains(">16.8000<"));
+
+        let cmp = compare_dir(dir_clamped.path())?;
+        assert!(cmp.card_fits_viewport);
+        assert!(cmp.card_uniform_scale);
+        assert!(cmp.card_has_digests);
+        assert!(cmp.card_byte_deterministic);
+        assert_eq!(cmp.card_aligned_count, 3);
+        assert_eq!(cmp.card_different_count, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn reject_unobservable_negative_control() -> Fallible<()> {
+        let dir = ScopedTempDir::new("inspect-knob-unobs")?;
+        let root = dir.path();
+        fs::write(root.join(CAPTURE), UNOBSERVABLE)?;
+        let report = run_reconstruct(
+            &ProjectSandbox::new(root)?,
+            Path::new(CAPTURE),
+            Path::new("out"),
+        )?;
+        assert_eq!(report.status, CheckStatus::Blocked);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "RECON_UNOBSERVABLE_DIMENSION")
+        );
+        assert!(!root.join(STL).exists());
+        assert!(!root.join(OVERLAY).exists());
+        fs::write(root.join("report.json"), to_vec(&report)?)?;
+        assert!(render(root).is_err());
+        assert!(compare_dir(root).is_err());
         Ok(())
     }
 

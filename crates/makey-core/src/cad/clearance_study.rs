@@ -401,3 +401,428 @@ fn button_accepts_exported_facets_but_rejects_a_shift() {
         }
     }
 }
+
+/// Independently modeled watertight 2-manifold hollow enclosure shell with a
+/// top circular opening tessellated into `segments` radial facets (unrelated to
+/// `generate_enclosure_triangles`'s voxel grid).
+fn build_independent_round_button_shell(
+    outer: [f64; 3],
+    wall: f64,
+    center: [f64; 2],
+    radius: f64,
+    segments: usize,
+    phase: f64,
+) -> Vec<Triangle> {
+    let [w, d, h] = outer;
+    let [cx, cy] = center;
+    let o = [[0., 0., 0.], [w, 0., 0.], [w, d, 0.], [0., d, 0.]];
+    let t = [[0., 0., h], [w, 0., h], [w, d, h], [0., d, h]];
+    let f = [
+        [wall, wall, wall],
+        [w - wall, wall, wall],
+        [w - wall, d - wall, wall],
+        [wall, d - wall, wall],
+    ];
+    let c = [
+        [wall, wall, h - wall],
+        [w - wall, wall, h - wall],
+        [w - wall, d - wall, h - wall],
+        [wall, d - wall, h - wall],
+    ];
+
+    let mut tris = Vec::new();
+    // Outer bottom (-Z) and 4 outer vertical walls
+    tris.push(Triangle {
+        v: [o[0], o[3], o[2]],
+    });
+    tris.push(Triangle {
+        v: [o[0], o[2], o[1]],
+    });
+    for k in 0..4 {
+        let kn = (k + 1) % 4;
+        tris.push(Triangle {
+            v: [o[k], o[kn], t[kn]],
+        });
+        tris.push(Triangle {
+            v: [o[k], t[kn], t[k]],
+        });
+    }
+    // Inner cavity floor (+Z) and 4 inner cavity walls
+    tris.push(Triangle {
+        v: [f[0], f[1], f[2]],
+    });
+    tris.push(Triangle {
+        v: [f[0], f[2], f[3]],
+    });
+    for k in 0..4 {
+        let kn = (k + 1) % 4;
+        tris.push(Triangle {
+            v: [f[k], c[kn], f[kn]],
+        });
+        tris.push(Triangle {
+            v: [f[k], c[k], c[kn]],
+        });
+    }
+
+    // Ring vertices for the N-sided hole at top outer (z=h) and inner ceiling (z=h-wall)
+    let mut ht = Vec::with_capacity(segments);
+    let mut hc = Vec::with_capacity(segments);
+    for i in 0..segments {
+        let ang = phase + (i as f64) * std::f64::consts::TAU / (segments as f64);
+        let x = cx + radius * ang.cos();
+        let y = cy + radius * ang.sin();
+        ht.push([x, y, h]);
+        hc.push([x, y, h - wall]);
+    }
+
+    // Cylindrical bore wall (inward normal toward hole center)
+    for i in 0..segments {
+        let j = (i + 1) % segments;
+        tris.push(Triangle {
+            v: [hc[i], ht[i], ht[j]],
+        });
+        tris.push(Triangle {
+            v: [hc[i], ht[j], hc[j]],
+        });
+    }
+
+    // Bridge each hole ring edge to the 4 outer/inner corners (quadrant assignment)
+    // Corner indices: 0=(0,0) SW, 1=(w,0) SE, 2=(w,d) NE, 3=(0,d) NW
+    let corner_for = |p: Point| -> usize {
+        let dx = p[0] - cx;
+        let dy = p[1] - cy;
+        match (dx >= 0., dy >= 0.) {
+            (true, true) => 2,
+            (false, true) => 3,
+            (false, false) => 0,
+            (true, false) => 1,
+        }
+    };
+
+    for i in 0..segments {
+        let j = (i + 1) % segments;
+        let ki = corner_for(ht[i]);
+        let kj = corner_for(ht[j]);
+        // Top outer face (+Z): hole edge HT[j] -> HT[i], outer edge T[ki] -> T[kj]
+        if ki == kj {
+            tris.push(Triangle {
+                v: [t[ki], ht[j], ht[i]],
+            });
+            tris.push(Triangle {
+                v: [c[ki], hc[i], hc[j]],
+            });
+        } else {
+            tris.push(Triangle {
+                v: [t[ki], t[kj], ht[j]],
+            });
+            tris.push(Triangle {
+                v: [t[ki], ht[j], ht[i]],
+            });
+            tris.push(Triangle {
+                v: [c[ki], hc[j], c[kj]],
+            });
+            tris.push(Triangle {
+                v: [c[ki], hc[i], hc[j]],
+            });
+        }
+    }
+    tris
+}
+
+/// Independently modeled watertight 2-manifold hollow enclosure shell with a
+/// front (`front_x_min`) rectangular cutout subdivided into `segments` perimeter
+/// segments (`segments` must be a positive multiple of 4).
+fn build_independent_rect_port_shell(
+    outer: [f64; 3],
+    wall: f64,
+    center_yz: [f64; 2],
+    size_yz: [f64; 2],
+    segments: usize,
+) -> Vec<Triangle> {
+    let [w, d, h] = outer;
+    let [cy, cz] = center_yz;
+    let [hw, hh] = [size_yz[0] * 0.5, size_yz[1] * 0.5];
+    let per_side = (segments / 4).max(1);
+
+    // Outer and inner corners ordered CCW when looking from -X toward +X:
+    // +Y right, +Z up -> 0=(0,0) BL, 1=(d,0) BR, 2=(d,h) TR, 3=(0,h) TL
+    let o = [[0., 0., 0.], [0., d, 0.], [0., d, h], [0., 0., h]];
+    let b = [[w, 0., 0.], [w, d, 0.], [w, d, h], [w, 0., h]];
+    let f = [
+        [wall, wall, wall],
+        [wall, d - wall, wall],
+        [wall, d - wall, h - wall],
+        [wall, wall, h - wall],
+    ];
+    let r = [
+        [w - wall, wall, wall],
+        [w - wall, d - wall, wall],
+        [w - wall, d - wall, h - wall],
+        [w - wall, wall, h - wall],
+    ];
+
+    let mut tris = Vec::new();
+    // Back outer face (+X normal) and 4 outer side walls along X=[0..w]
+    tris.push(Triangle {
+        v: [b[0], b[1], b[2]],
+    });
+    tris.push(Triangle {
+        v: [b[0], b[2], b[3]],
+    });
+    for k in 0..4 {
+        let kn = (k + 1) % 4;
+        tris.push(Triangle {
+            v: [o[k], o[kn], b[kn]],
+        });
+        tris.push(Triangle {
+            v: [o[k], b[kn], b[k]],
+        });
+    }
+    // Inner back wall (-X normal) and 4 inner cavity walls along X=[wall..w-wall]
+    tris.push(Triangle {
+        v: [r[0], r[2], r[1]],
+    });
+    tris.push(Triangle {
+        v: [r[0], r[3], r[2]],
+    });
+    for k in 0..4 {
+        let kn = (k + 1) % 4;
+        tris.push(Triangle {
+            v: [f[k], r[k], r[kn]],
+        });
+        tris.push(Triangle {
+            v: [f[k], r[kn], f[kn]],
+        });
+    }
+
+    // Subdivided rectangular hole perimeter in CCW (Y, Z) order:
+    // bottom edge (y0->y1, z0), right (y1, z0->z1), top (y1->y0, z1), left (y0, z1->z0)
+    let hole_corners = [
+        [cy - hw, cz - hh],
+        [cy + hw, cz - hh],
+        [cy + hw, cz + hh],
+        [cy - hw, cz + hh],
+    ];
+    let mut ho = Vec::with_capacity(per_side * 4);
+    let mut hi = Vec::with_capacity(per_side * 4);
+    let mut side_corner = Vec::with_capacity(per_side * 4);
+    for side in 0..4 {
+        let p0 = hole_corners[side];
+        let p1 = hole_corners[(side + 1) % 4];
+        for s in 0..per_side {
+            let u = s as f64 / per_side as f64;
+            let y = p0[0] + u * (p1[0] - p0[0]);
+            let z = p0[1] + u * (p1[1] - p0[1]);
+            ho.push([0., y, z]);
+            hi.push([wall, y, z]);
+            side_corner.push(side);
+        }
+    }
+    let n = ho.len();
+
+    // Cutout tunnel walls (normals pointing inward into the rectangular opening)
+    for i in 0..n {
+        let j = (i + 1) % n;
+        tris.push(Triangle {
+            v: [ho[i], hi[i], hi[j]],
+        });
+        tris.push(Triangle {
+            v: [ho[i], hi[j], ho[j]],
+        });
+    }
+
+    // Front outer face (-X normal) and front inner wall (+X normal)
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let ki = side_corner[i];
+        let kj = side_corner[j];
+        if ki == kj {
+            tris.push(Triangle {
+                v: [o[ki], ho[i], ho[j]],
+            });
+            tris.push(Triangle {
+                v: [f[ki], hi[j], hi[i]],
+            });
+        } else {
+            tris.push(Triangle {
+                v: [o[kj], o[ki], ho[j]],
+            });
+            tris.push(Triangle {
+                v: [o[ki], ho[i], ho[j]],
+            });
+            tris.push(Triangle {
+                v: [f[ki], f[kj], hi[j]],
+            });
+            tris.push(Triangle {
+                v: [f[ki], hi[j], hi[i]],
+            });
+        }
+    }
+    tris
+}
+
+#[test]
+fn tessellation_study_round_button_inset() {
+    let outer = [88., 54., 32.];
+    let wall = 2.4;
+    let center = [64., 27.];
+    let shifts = [0., 0.005, 0.015, 0.02, 0.03, 0.05, 0.10, 0.20];
+
+    for (label, diameter) in [
+        ("ack_4.0mm", 4.0_f64),
+        ("ec11_7.2mm", 7.2_f64),
+        ("ref_8.0mm", 8.0_f64),
+    ] {
+        let corridor = corridor::Corridor::button(outer, wall, center, diameter);
+        let check_r = diameter * 0.5 * (std::f64::consts::PI / 32.).cos() - 0.01;
+        for segments in [16usize, 32, 64] {
+            let inradius = (diameter * 0.5) * (std::f64::consts::PI / segments as f64).cos();
+            let rim_gap_mm = inradius - check_r;
+            let mut times = Vec::new();
+            let mut first_caught_shift: Option<f64> = None;
+            let mut unshifted_hit = None;
+            let mut tri_count = 0usize;
+            let mut stl_bytes_len = 0usize;
+            let mut mf_bytes_len = 0usize;
+
+            for &shift in &shifts {
+                let mut shift_hit = None;
+                for phase in [0.0, std::f64::consts::PI / segments as f64] {
+                    let tris = build_independent_round_button_shell(
+                        outer,
+                        wall,
+                        [center[0] + shift, center[1]],
+                        diameter * 0.5,
+                        segments,
+                        phase,
+                    );
+                    let stats = compute_mesh_stats(&tris);
+                    assert!(
+                        stats.manifold_edges_ok,
+                        "independent {segments}-seg shell not manifold: {stats:?}"
+                    );
+                    assert_eq!(stats.non_manifold_edge_count, 0);
+                    assert!((stats.size_mm[0] - outer[0]).abs() < 1e-4);
+                    assert!((stats.size_mm[1] - outer[1]).abs() < 1e-4);
+                    assert!((stats.size_mm[2] - outer[2]).abs() < 1e-4);
+                    tri_count = stats.triangle_count;
+
+                    let stl_txt = format_ascii_stl("shell", &tris);
+                    let mf_raw = build_3mf_bytes("shell", &tris).unwrap();
+                    stl_bytes_len = stl_txt.len();
+                    mf_bytes_len = mf_raw.len();
+                    let stl = parse_stl_bytes(stl_txt.as_bytes()).unwrap();
+                    let mf = parse_3mf_bytes(&mf_raw).unwrap();
+
+                    let mut fmt_hits = [false; 2];
+                    for (fi, parsed) in [stl, mf].iter().enumerate() {
+                        let start = Instant::now();
+                        let hit =
+                            std::hint::black_box(parsed.iter().any(|tri| corridor.intersects(tri)));
+                        times.push(start.elapsed().as_nanos());
+                        fmt_hits[fi] = hit;
+                    }
+                    assert_eq!(
+                        fmt_hits[0], fmt_hits[1],
+                        "STL vs 3MF disagreement for {label} seg={segments} shift={shift} phase={phase}"
+                    );
+                    if phase == 0.0 {
+                        shift_hit = Some(fmt_hits[0]);
+                    }
+                }
+                let hit = shift_hit.unwrap();
+                if shift == 0.0 {
+                    unshifted_hit = Some(hit);
+                } else if hit && first_caught_shift.is_none() {
+                    first_caught_shift = Some(shift);
+                }
+            }
+
+            // Expected physical-geometric outcomes of the documented 32-gon - 0.01 mm inset:
+            // - 16-segment inscribed polygons encroach inside the 32-gon check disk at shift=0.
+            // - 32-segment inscribed polygons clear at shift=0 and catch shifts >= 0.02 mm.
+            // - 64-segment inscribed polygons clear at shift=0 and catch shifts >= 0.03 mm
+            //   (and >= 0.02 mm for D=4.0 mm where rim_gap = 0.0172 mm).
+            let unshifted = unshifted_hit.unwrap();
+            if segments == 16 {
+                assert!(
+                    unshifted,
+                    "{label} 16-seg inscribed chord flattening must be flagged"
+                );
+                // Circumscribed 16-seg polygon (inradius == nominal R) must clear at shift=0
+                // and catch a 0.05 mm shift.
+                let circum_r = (diameter * 0.5) / (std::f64::consts::PI / 16.0).cos();
+                let clear_tris =
+                    build_independent_round_button_shell(outer, wall, center, circum_r, 16, 0.0);
+                assert!(compute_mesh_stats(&clear_tris).manifold_edges_ok);
+                assert!(!clear_tris.iter().any(|t| corridor.intersects(t)));
+                let shifted_tris = build_independent_round_button_shell(
+                    outer,
+                    wall,
+                    [center[0] + 0.05, center[1]],
+                    circum_r,
+                    16,
+                    0.0,
+                );
+                assert!(shifted_tris.iter().any(|t| corridor.intersects(t)));
+            } else {
+                assert!(
+                    !unshifted,
+                    "{label} {segments}-seg unshifted shell must clear (rim_gap={rim_gap_mm:.4} mm)"
+                );
+                assert!(
+                    first_caught_shift.unwrap() <= 0.03,
+                    "{label} {segments}-seg missed shifts up to 0.03 mm"
+                );
+                if segments == 32 {
+                    assert_eq!(first_caught_shift, Some(0.015));
+                }
+            }
+
+            times.sort_unstable();
+            let p95_ns = times[(times.len() * 95).div_ceil(100) - 1];
+            println!(
+                "round_tessellation {label} seg={segments} tris={tri_count} stl_bytes={stl_bytes_len} mf_bytes={mf_bytes_len} rim_gap_mm={rim_gap_mm:.4} unshifted_flagged={unshifted} min_caught_shift_mm={:?} p95_ns={p95_ns}",
+                first_caught_shift
+            );
+        }
+    }
+}
+
+#[test]
+fn tessellation_study_rectangular_port_inset() {
+    let outer = [88., 54., 32.];
+    let wall = 2.4;
+    let center = [27., 12.];
+    let required = [11., 6.2];
+    let corridor = corridor::Corridor::port("front_x_min", outer, wall, center, required);
+
+    for segments in [16usize, 32, 64] {
+        let mut times = Vec::new();
+        let mut tri_count = 0usize;
+        for (intrusion, expect_hit) in [(0.0, false), (0.005, false), (0.02, true), (0.05, true)] {
+            let opening = [required[0] - 2.0 * intrusion, required[1]];
+            let tris = build_independent_rect_port_shell(outer, wall, center, opening, segments);
+            let stats = compute_mesh_stats(&tris);
+            assert!(
+                stats.manifold_edges_ok,
+                "independent rect {segments}-seg shell not manifold: {stats:?}"
+            );
+            tri_count = stats.triangle_count;
+            let stl = parse_stl_bytes(format_ascii_stl("port", &tris).as_bytes()).unwrap();
+            let mf = parse_3mf_bytes(&build_3mf_bytes("port", &tris).unwrap()).unwrap();
+            for parsed in [stl, mf] {
+                let start = Instant::now();
+                let hit = std::hint::black_box(parsed.iter().any(|tri| corridor.intersects(tri)));
+                times.push(start.elapsed().as_nanos());
+                assert_eq!(
+                    hit, expect_hit,
+                    "rect port seg={segments} intrusion={intrusion}"
+                );
+            }
+        }
+        times.sort_unstable();
+        let p95_ns = times[(times.len() * 95).div_ceil(100) - 1];
+        println!("rect_tessellation usb_c_11x6.2 seg={segments} tris={tri_count} p95_ns={p95_ns}");
+    }
+}
