@@ -10,8 +10,10 @@ study=$(mktemp -d)
 cp fixtures/reconstruct/desk-knob-valid/capture.json "$study/capture.json"
 cargo run --locked -q --bin makey -- --json --project-root "$study" reconstruct --capture capture.json --out out > "$study/report.json"
 cargo run --locked -q -p makey-core --example inspect_knob -- "$study" > "$study/card.svg"
+cargo run --locked -q -p makey-core --example inspect_knob -- --isometric "$study" > "$study/card-iso.svg"
+cargo run --locked -q -p makey-core --example inspect_knob -- --json --isometric "$study"
 cargo run --locked -q -p makey-core --example inspect_knob -- --compare "$study"
-printf '%s\n' "$study/out/overlay.svg" "$study/card.svg"
+printf '%s\n' "$study/out/overlay.svg" "$study/card.svg" "$study/card-iso.svg"
 ```
 
 Reconstruction uses the normal local tool probes. The reader itself needs no external renderer. It accepts only a passing report, fixed paths, files up to 1 MiB each, unique observed dimensions with uncertainty and the current generator's exact 32-sector ASCII STL. It checks all three SHA-256 digests and the table against the report (and `--compare` additionally checks the `out/overlay.svg` digest). A digest binds files to a report. It cannot authenticate whoever produced that report.
@@ -33,8 +35,12 @@ Aligned means equality after formatting to four decimal places. Different highli
 | Asymmetric flat (`60.0, 12.0, 10.0, 6.0`) | Overflows both views | No (`3.0` vs `2.5` px/mm) | Fits, uniform | 4 Aligned, 0 Different |
 | Planted depth mismatch (`28.0, 18.0, 6.0, 20.0`) | Byte-identical to `10.0 mm` bore | No (`3.0` vs `2.5` px/mm) | Fits, uniform | 3 Aligned, 1 Different (`16.8000`) |
 
-- **Negative controls:** `overlay.svg` embeds no SHA-256 digests and ignores bore depth. The inspection card embeds Capture, Table, and STL SHA-256 digests, rejects stale digests on any input/artifact (and `--compare` rejects stale `overlay.svg`), rejects files over 1 MiB, and refuses blocked reports from `fixtures/reconstruct/desk-knob-unobservable` (`RECON_UNOBSERVABLE_DIMENSION`, no STL or overlay emitted).
-- **Measured size, timing, and determinism (Windows x64 debug build):** On `desk-knob-valid`, the baseline schematic is `725` bytes and the inspection card is `3,878` bytes (`3,879` bytes with trailing newline from stdout). Ten invocations of `inspect_knob` produced byte-identical SVG output with a median runtime of `24.4 ms` including process startup. Timing varies by machine.
+- **Optional flags (`--isometric`, `--show-diagnostics`, `--json`):**
+  - `--isometric` adds panel `03 Isometric preview (STL)` projecting the actual verified 256-triangle STL mesh with backface culling, painter depth sorting, neutral directional shading, and panel-bounds containment.
+  - `--show-diagnostics` renders an explicit blocked/failed fallback card (for example on `fixtures/reconstruct/desk-knob-unobservable` with `RECON_UNOBSERVABLE_DIMENSION`, `2,560` bytes) bound to the `capture.json` SHA-256 without inventing geometry, while default mode and `--compare` still refuse blocked or failed reports.
+  - `--json` outputs a structured summary with `Measured`, `Inferred`, and `Unknown` provenance tags, SHA-256 bindings, and viewport containment flags.
+- **Negative controls:** `overlay.svg` embeds no SHA-256 digests and ignores bore depth. The inspection card distinguishes `Measured`, `Inferred (clamped)`, and `Unknown` properties (`physical fit`, `material`, `photo registration`, `print tolerance`), embeds Capture, Table, and STL SHA-256 digests, rejects stale digests on any input/artifact (even under `--show-diagnostics`, and `--compare` rejects stale `overlay.svg`), rejects files over 1 MiB, and refuses blocked reports by default.
+- **Measured size, timing, and determinism (Windows x64 debug build):** On `desk-knob-valid`, the baseline schematic is `725` bytes, the orthographic inspection card is `4,074` bytes, and the orthographic+isometric card (`--isometric`, `96` visible STL triangles) is `17,801` bytes (`17,802` bytes with trailing newline). Five invocations of `inspect_knob --isometric` produced byte-identical SVG output with a median runtime of `19.7 ms` including process startup. Timing varies by machine.
 
 ## Companion enclosure card and remaining evaluation
 
