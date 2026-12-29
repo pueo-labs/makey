@@ -399,7 +399,7 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "makey_diff",
-            "description": "Preview JSON merge patch changes to makey.project.json without modifying disk.",
+            "description": "Preview JSON merge patch changes to makey.project.json without modifying disk. Supports both full RFC 7396 patches and partial keyed updates for parts (by ref_des) and mechanical.connector_cutouts/buttons (by name).",
             "inputSchema": {
                 "type": "object",
                 "required": ["patch"],
@@ -409,7 +409,7 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "makey_apply",
-            "description": "Apply JSON merge patch with expected_revision check and snapshot backup for undo.",
+            "description": "Apply JSON merge patch with expected_revision check and snapshot backup for undo. Supports both full RFC 7396 patches and partial keyed updates for parts (by ref_des) and mechanical.connector_cutouts/buttons (by name).",
             "inputSchema": {
                 "type": "object",
                 "required": ["expected_revision", "patch"],

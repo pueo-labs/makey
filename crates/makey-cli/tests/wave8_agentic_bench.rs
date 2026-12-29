@@ -571,3 +571,93 @@ fn cli_scorecard_reports_a_missing_negative_control() {
     assert_eq!(report.matches("**FAIL**").count(), 1);
     assert!(report.contains("Explicit Unknowns"));
 }
+
+#[test]
+fn partial_keyed_mcp_patch_repairs_tier2_voltage_and_tier1_cutout_without_resending_arrays() {
+    let repo_sb = ProjectSandbox::new(&repo_root()).unwrap();
+    let tmp = ScopedTempDir::new("makey_wave8_keyed_patch").unwrap();
+
+    // 1) Tier 2 voltage repair sending ONLY C1's ref_des and updated voltage_rating_v
+    //    (preserves the other 10 parts and C1's mpn/value/footprint).
+    let ws2 = tmp.path().join("t2_partial");
+    copy_dir_all(&starter_for_task("tier2-repair-voltage-rating"), &ws2);
+    let sb2 = ProjectSandbox::new(&ws2).unwrap();
+    let partial_part_patch = json!({
+        "parts": [{ "ref_des": "C1", "voltage_rating_v": 16.0 }]
+    });
+    let diff2 = makey_core::ledger::preview_diff(&sb2, &partial_part_patch).unwrap();
+    assert_eq!(diff2.data["keyed_array_merge_applied"], true);
+    let applied2 = apply_patch(&sb2, 1, &partial_part_patch).unwrap();
+    assert_eq!(applied2.data["keyed_array_merge_applied"], true);
+    let (_, m2) = load_manifest(&sb2).unwrap();
+    assert_eq!(m2.parts.len(), 11);
+    let c1 = m2.parts.iter().find(|p| p.ref_des == "C1").unwrap();
+    assert_eq!(c1.voltage_rating_v, 16.0);
+    assert_eq!(c1.mpn, "CL21A106KPFNNNE");
+
+    let g2 = grade_agent_workspace(&repo_sb, "tier2-repair-voltage-rating", &ws2, None).unwrap();
+    assert_eq!(g2.status, CheckStatus::Pass, "{:?}", g2.diagnostics);
+    assert_eq!(g2.data["scorecard"]["positive_pass_rate"], "5/5");
+
+    // Undo cleanly restores rev 1 with original 4.0V rating.
+    let undone = makey_core::ledger::undo_last(&sb2).unwrap();
+    assert_eq!(undone.project_revision, 1);
+    let (_, restored) = load_manifest(&sb2).unwrap();
+    assert_eq!(
+        restored
+            .parts
+            .iter()
+            .find(|p| p.ref_des == "C1")
+            .unwrap()
+            .voltage_rating_v,
+        4.0
+    );
+
+    // 2) Tier 1 obstructed port repair sending ONLY USB_C_UART cutout_center_mm.
+    let ws1 = tmp.path().join("t1_partial");
+    copy_dir_all(&starter_for_task("tier1-repair-obstructed-port"), &ws1);
+    let sb1 = ProjectSandbox::new(&ws1).unwrap();
+    let partial_cutout_patch = json!({
+        "mechanical": {
+            "connector_cutouts": [{
+                "name": "USB_C_UART",
+                "cutout_center_mm": [2.4, 18.0, 10.0]
+            }]
+        }
+    });
+    let applied1 = apply_patch(&sb1, 1, &partial_cutout_patch).unwrap();
+    assert_eq!(applied1.data["keyed_array_merge_applied"], true);
+    sync_enclosure_report(&sb1).unwrap();
+    let g1 = grade_agent_workspace(&repo_sb, "tier1-repair-obstructed-port", &ws1, None).unwrap();
+    assert_eq!(g1.status, CheckStatus::Pass, "{:?}", g1.diagnostics);
+    assert_eq!(g1.data["scorecard"]["positive_pass_rate"], "5/5");
+}
+
+#[test]
+fn partial_keyed_patch_rejects_unknown_ref_des_and_duplicate_keys() {
+    let tmp = ScopedTempDir::new("makey_wave8_keyed_neg").unwrap();
+    let ws = tmp.path().join("t2_neg");
+    copy_dir_all(&starter_for_task("tier2-repair-voltage-rating"), &ws);
+    let sb = ProjectSandbox::new(&ws).unwrap();
+
+    let unknown = json!({
+        "parts": [{ "ref_des": "C999", "voltage_rating_v": 25.0 }]
+    });
+    let err_unknown = apply_patch(&sb, 1, &unknown).unwrap_err();
+    assert!(
+        err_unknown.to_string().contains("unknown ref_des 'C999'"),
+        "{err_unknown}"
+    );
+
+    let duplicate = json!({
+        "parts": [
+            { "ref_des": "C1", "voltage_rating_v": 16.0 },
+            { "ref_des": "C1", "voltage_rating_v": 25.0 }
+        ]
+    });
+    let err_dup = apply_patch(&sb, 1, &duplicate).unwrap_err();
+    assert!(
+        err_dup.to_string().contains("duplicate 'ref_des' 'C1'"),
+        "{err_dup}"
+    );
+}

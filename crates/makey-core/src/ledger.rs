@@ -33,12 +33,7 @@ pub fn preview_diff(sandbox: &ProjectSandbox, patch: &Value) -> MakeyResult<Evid
     let manifest_hash = sha256_file(&manifest_path)?;
 
     let before_val = serde_json::to_value(&current)?;
-    let mut after_val = before_val.clone();
-    apply_json_merge_patch(&mut after_val, patch);
-
-    // Ensure the patched object still deserializes cleanly into ProjectManifest.
-    let mut candidate: ProjectManifest = serde_json::from_value(after_val.clone())
-        .map_err(|e| MakeyError::InvalidInput(format!("patch produces invalid manifest: {e}")))?;
+    let (mut candidate, used_keyed_merge) = apply_manifest_patch(&before_val, patch)?;
     validate_safe_identifier(&candidate.project_id)?;
     candidate.revision = current.revision + 1;
     let after_checked = serde_json::to_value(&candidate)?;
@@ -55,9 +50,16 @@ pub fn preview_diff(sandbox: &ProjectSandbox, patch: &Value) -> MakeyResult<Evid
         "Preview only; disk state unchanged until apply is executed with expected_revision."
             .to_string(),
     );
+    if used_keyed_merge {
+        report.assumptions.push(
+            "Applied keyed-element partial merge by ref_des/name while preserving untouched array items."
+                .to_string(),
+        );
+    }
     report.data = serde_json::json!({
         "current_revision": current.revision,
         "proposed_revision": candidate.revision,
+        "keyed_array_merge_applied": used_keyed_merge,
         "changes": diffs,
     });
     Ok(report)
@@ -82,11 +84,7 @@ pub fn apply_patch(
     let before_bytes = std::fs::read(&manifest_path)?;
     let before_hash = sha256_bytes(&before_bytes);
     let before_val = serde_json::to_value(&current)?;
-    let mut after_val = before_val.clone();
-    apply_json_merge_patch(&mut after_val, patch);
-
-    let mut updated: ProjectManifest = serde_json::from_value(after_val)
-        .map_err(|e| MakeyError::InvalidInput(format!("patch produces invalid manifest: {e}")))?;
+    let (mut updated, used_keyed_merge) = apply_manifest_patch(&before_val, patch)?;
     validate_safe_identifier(&updated.project_id)?;
     updated.revision = current.revision + 1;
 
@@ -109,9 +107,16 @@ pub fn apply_patch(
         .artifact_digests
         .insert(MANIFEST_FILENAME.to_string(), after_hash);
     report.tool_versions = probe_external_tools();
+    if used_keyed_merge {
+        report.assumptions.push(
+            "Applied keyed-element partial merge by ref_des/name while preserving untouched array items."
+                .to_string(),
+        );
+    }
     report.data = serde_json::json!({
         "previous_revision": current.revision,
         "new_revision": updated.revision,
+        "keyed_array_merge_applied": used_keyed_merge,
         "snapshot": sandbox.relative_posix(&snapshot_path)?,
     });
     Ok(report)
@@ -170,6 +175,119 @@ pub fn inspect_project(sandbox: &ProjectSandbox) -> MakeyResult<EvidenceReport> 
     report.tool_versions = probe_external_tools();
     report.data = serde_json::to_value(&manifest)?;
     Ok(report)
+}
+
+fn apply_manifest_patch(before_val: &Value, patch: &Value) -> MakeyResult<(ProjectManifest, bool)> {
+    // 1. Standard RFC 7396 merge patch first (preserves exact whole-array replacements and deletions).
+    let mut rfc7396_val = before_val.clone();
+    apply_json_merge_patch(&mut rfc7396_val, patch);
+    match serde_json::from_value::<ProjectManifest>(rfc7396_val) {
+        Ok(manifest) => Ok((manifest, false)),
+        Err(rfc_err) => {
+            // 2. Fallback only for partial keyed-element updates on parts (ref_des),
+            //    mechanical.connector_cutouts (name), and mechanical.buttons (name).
+            let mut keyed_val = before_val.clone();
+            let mut used_keyed = false;
+            match apply_keyed_merge_patch(&mut keyed_val, patch, "", &mut used_keyed) {
+                Ok(()) if used_keyed => {
+                    let manifest: ProjectManifest =
+                        serde_json::from_value(keyed_val).map_err(|e| {
+                            MakeyError::InvalidInput(format!(
+                                "patch produces invalid manifest after keyed merge: {e}"
+                            ))
+                        })?;
+                    Ok((manifest, true))
+                }
+                Ok(()) => Err(MakeyError::InvalidInput(format!(
+                    "patch produces invalid manifest: {rfc_err}"
+                ))),
+                Err(keyed_err) => Err(keyed_err),
+            }
+        }
+    }
+}
+
+fn keyed_array_id_field(pointer: &str) -> Option<&'static str> {
+    match pointer {
+        "/parts" => Some("ref_des"),
+        "/mechanical/connector_cutouts" | "/mechanical/buttons" => Some("name"),
+        _ => None,
+    }
+}
+
+fn apply_keyed_merge_patch(
+    target: &mut Value,
+    patch: &Value,
+    pointer: &str,
+    used_keyed: &mut bool,
+) -> MakeyResult<()> {
+    if let Value::Object(patch_map) = patch {
+        if !target.is_object() {
+            *target = Value::Object(serde_json::Map::new());
+        }
+        if let Value::Object(target_map) = target {
+            for (k, v) in patch_map {
+                let child_ptr = format!("{pointer}/{k}");
+                if v.is_null() {
+                    target_map.remove(k);
+                } else if let (
+                    Some(id_field),
+                    Some(Value::Array(target_items)),
+                    Value::Array(patch_items),
+                ) = (keyed_array_id_field(&child_ptr), target_map.get_mut(k), v)
+                {
+                    if patch_items.is_empty() {
+                        target_items.clear();
+                        continue;
+                    }
+                    let mut seen_keys = std::collections::HashSet::new();
+                    for item in patch_items {
+                        let obj = item.as_object().ok_or_else(|| {
+                            MakeyError::InvalidInput(format!(
+                                "keyed partial update at '{child_ptr}' requires object items with '{id_field}'"
+                            ))
+                        })?;
+                        let key_val = obj
+                            .get(id_field)
+                            .and_then(|kv| kv.as_str())
+                            .filter(|s| !s.trim().is_empty())
+                            .ok_or_else(|| {
+                                MakeyError::InvalidInput(format!(
+                                    "keyed partial update at '{child_ptr}' missing string key '{id_field}'"
+                                ))
+                            })?;
+                        if !seen_keys.insert(key_val.to_string()) {
+                            return Err(MakeyError::InvalidInput(format!(
+                                "keyed partial update at '{child_ptr}' has duplicate '{id_field}' '{key_val}'"
+                            )));
+                        }
+                        let existing = target_items
+                            .iter_mut()
+                            .find(|elem| {
+                                elem.get(id_field).and_then(|ev| ev.as_str()) == Some(key_val)
+                            })
+                            .ok_or_else(|| {
+                                MakeyError::InvalidInput(format!(
+                                    "keyed partial update at '{child_ptr}' references unknown {id_field} '{key_val}'"
+                                ))
+                            })?;
+                        apply_json_merge_patch(existing, item);
+                    }
+                    *used_keyed = true;
+                } else if v.is_object() {
+                    let entry = target_map
+                        .entry(k.clone())
+                        .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                    apply_keyed_merge_patch(entry, v, &child_ptr, used_keyed)?;
+                } else {
+                    target_map.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    } else {
+        *target = patch.clone();
+    }
+    Ok(())
 }
 
 fn apply_json_merge_patch(target: &mut Value, patch: &Value) {

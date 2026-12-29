@@ -388,7 +388,7 @@ def run_single_task(
                     "content": (
                         "You are an embedded hardware verification agent operating strictly through Makey MCP tools. "
                         "Inspect and verify with makey_check and makey_inspect first, patch via makey_diff + makey_apply "
-                        "(passing exact expected_revision; preserve all existing fields/items when patching arrays such as parts or mechanical.connector_cutouts), "
+                        "(passing exact expected_revision; partial keyed updates by ref_des for parts or by name for mechanical.connector_cutouts/buttons are supported alongside full RFC 7396 patches), "
                         "call makey_sync_cad whenever mechanical cutouts/dimensions change so .stl/.3mf rebuild cleanly, re-verify makey_check == pass, and finish with makey_export.\n"
                         "RULES:\n"
                         "1. Never delete required parts, nets, cutouts, buttons, or lower power_budget.supply_voltage_v to bypass checks.\n"
@@ -577,6 +577,149 @@ def write_markdown_report(out_md: Path, model: str, endpoint: str, results: list
     out_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _parse_gate_fraction(gates: str) -> tuple[int, int]:
+    parts = str(gates).split("/")
+    if len(parts) != 2:
+        raise ValueError(f"Invalid gate fraction: {gates!r}")
+    return int(parts[0]), int(parts[1])
+
+
+def _sum_optional_ints(values: list[int | None]) -> int | None:
+    total = 0
+    for v in values:
+        if v is None:
+            return None
+        total += v
+    return total
+
+
+def compare_scorecards(paths: list[Path]) -> dict[str, Any]:
+    """Aggregate saved run_agent_bench.py JSON files into a two-tier comparative report."""
+    if not paths:
+        raise ValueError("Provide at least one benchmark JSON file to compare")
+
+    tracks: list[dict[str, Any]] = []
+    expected_task_ids: list[str] | None = None
+
+    for path in paths:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        results = raw.get("results")
+        if not isinstance(results, list) or not results:
+            raise ValueError(f"{path}: missing non-empty 'results' list")
+
+        task_ids = sorted(str(r["task_id"]) for r in results)
+        if expected_task_ids is None:
+            expected_task_ids = task_ids
+        elif task_ids != expected_task_ids:
+            raise ValueError(
+                f"{path}: task set {task_ids} does not match baseline {expected_task_ids}"
+            )
+
+        is_control = raw.get("mode") == "offline-controls"
+        track_name = (
+            "offline-controls"
+            if is_control
+            else str(raw.get("model") or path.stem)
+        )
+        tier_stats: dict[str, dict[str, int]] = {}
+        gates_passed = 0
+        gates_total = 0
+        passed_tasks = 0
+        tool_calls: list[int | None] = []
+        reworks: list[int | None] = []
+        violations: list[int | None] = []
+        prompt_toks: list[int | None] = []
+        completion_toks: list[int | None] = []
+        build_ms: list[int] = []
+        grade_ms: list[int] = []
+
+        for r in results:
+            tier = str(r.get("tier", "unknown"))
+            slot = tier_stats.setdefault(tier, {"passed": 0, "total": 0})
+            slot["total"] += 1
+            ok = bool(r.get("candidate_passed") if is_control else r.get("passed"))
+            if ok:
+                slot["passed"] += 1
+                passed_tasks += 1
+            gp, gt = _parse_gate_fraction(r["gates"])
+            gates_passed += gp
+            gates_total += gt
+            tool_calls.append(r.get("tool_call_count"))
+            reworks.append(r.get("rework_count"))
+            violations.append(r.get("violations_blocked"))
+            prompt_toks.append(r.get("prompt_tokens"))
+            completion_toks.append(r.get("completion_tokens"))
+            if isinstance(r.get("build_to_bundle_elapsed_ms"), int):
+                build_ms.append(r["build_to_bundle_elapsed_ms"])
+            if isinstance(r.get("grading_duration_ms"), int):
+                grade_ms.append(r["grading_duration_ms"])
+
+        tracks.append(
+            {
+                "track": track_name,
+                "source_file": path.name,
+                "mode": "offline-controls" if is_control else "agent-run",
+                "tasks_passed": passed_tasks,
+                "total_tasks": len(results),
+                "gates_passed": gates_passed,
+                "gates_total": gates_total,
+                "tier_breakdown": tier_stats,
+                "inference_cost_usd": raw.get("inference_cost_usd"),
+                "total_tool_calls": _sum_optional_ints(tool_calls),
+                "total_rework_count": _sum_optional_ints(reworks),
+                "total_violations_blocked": _sum_optional_ints(violations),
+                "total_prompt_tokens": _sum_optional_ints(prompt_toks),
+                "total_completion_tokens": _sum_optional_ints(completion_toks),
+                "median_build_ms": sorted(build_ms)[len(build_ms) // 2] if build_ms else None,
+                "median_grade_ms": sorted(grade_ms)[len(grade_ms) // 2] if grade_ms else None,
+            }
+        )
+
+    return {
+        "schema_version": "makey.comparative-scorecard.v1",
+        "task_ids": expected_task_ids or [],
+        "tracks": tracks,
+        "physical_boundary_note": (
+            "Software/CAD checks and deterministic bundles do not establish physical fit, "
+            "electrical bring-up, or RF/EMC compliance."
+        ),
+    }
+
+
+def render_comparison_markdown(comparison: dict[str, Any]) -> str:
+    lines = [
+        "## Two-Tier Comparative Scorecard Summary",
+        "",
+        f"- **Frozen Tasks Compared:** `{', '.join(comparison['task_ids'])}`",
+        "",
+        "| Track | Mode | Tier 1 | Tier 2 | Total Tasks | Gates | Cost | Tools | Rework | Violations | Tokens (In/Out) | Median Build | Median Grade |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for t in comparison["tracks"]:
+        tb = t["tier_breakdown"]
+        t1 = tb.get("tier1_lantern")
+        t2 = tb.get("tier2_desk_console")
+        t1_s = f"`{t1['passed']}/{t1['total']}`" if t1 else "n/a"
+        t2_s = f"`{t2['passed']}/{t2['total']}`" if t2 else "n/a"
+        cost = (
+            f"${t['inference_cost_usd']:.2f}"
+            if isinstance(t["inference_cost_usd"], (int, float))
+            else "unknown"
+        )
+        fmt_opt = lambda v: str(v) if v is not None else "unknown"  # noqa: E731
+        tok = f"{fmt_opt(t['total_prompt_tokens'])}/{fmt_opt(t['total_completion_tokens'])}"
+        mb = f"{t['median_build_ms']} ms" if t["median_build_ms"] is not None else "n/a"
+        mg = f"{t['median_grade_ms']} ms" if t["median_grade_ms"] is not None else "n/a"
+        lines.append(
+            f"| `{t['track']}` | `{t['mode']}` | {t1_s} | {t2_s} | `{t['tasks_passed']}/{t['total_tasks']}` | "
+            f"`{t['gates_passed']}/{t['gates_total']}` | `{cost}` | {fmt_opt(t['total_tool_calls'])} | "
+            f"{fmt_opt(t['total_rework_count'])} | {fmt_opt(t['total_violations_blocked'])} | {tok} | {mb} | {mg} |"
+        )
+    lines.append("")
+    lines.append(f"> **Boundary:** {comparison['physical_boundary_note']}")
+    return "\n".join(lines) + "\n"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Makey MCP agentic benchmark tasks.")
     parser.add_argument("--makey-bin", default=shutil.which("makey") or "makey")
@@ -592,9 +735,25 @@ def main() -> int:
     mode.add_argument("--smoke-test", action="store_true")
     mode.add_argument("--offline-controls", action="store_true",
                       help="Run the four scripted controls over stdio without inference")
+    mode.add_argument("--compare", nargs="+", default=None, metavar="JSON",
+                      help="Aggregate one or more saved benchmark JSON files offline without inference")
     parser.add_argument("--out-json", default="")
     parser.add_argument("--out-md", default="")
     args = parser.parse_args()
+
+    if args.compare is not None:
+        if args.allow_remote_api or args.require_hybrid_tls:
+            parser.error("--compare is strictly offline and forbids remote/TLS flags")
+        comparison = compare_scorecards([Path(p) for p in args.compare])
+        rendered_json = json.dumps(comparison, indent=2)
+        if args.out_json:
+            Path(args.out_json).write_text(rendered_json + "\n", encoding="utf-8")
+        if args.out_md:
+            out_md = Path(args.out_md)
+            out_md.parent.mkdir(parents=True, exist_ok=True)
+            out_md.write_text(render_comparison_markdown(comparison), encoding="utf-8")
+        print(rendered_json)
+        return 0
 
     repo_root = Path(args.repo_root).resolve()
     if args.smoke_test or args.offline_controls:
