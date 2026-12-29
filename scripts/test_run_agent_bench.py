@@ -223,6 +223,139 @@ class BenchmarkIntegration(unittest.TestCase):
             self.assertIsNone(remote_summary["inference_cost_usd"])
             self.assertIsNone(remote_summary["results"][0]["inference_cost_usd"])
 
+    def test_partial_keyed_patch_repairs_tier2_via_mcp_and_compare_aggregates(self):
+        import json
+        import os
+        import tempfile
+        from pathlib import Path
+
+        from run_agent_bench import compare_scorecards, main, render_comparison_markdown
+
+        binary = os.environ.get("MAKEY_TEST_BIN")
+        if not binary:
+            self.skipTest("Set MAKEY_TEST_BIN to a built Makey CLI")
+
+        with tempfile.TemporaryDirectory() as directory:
+            out_local = Path(directory) / "local_partial.json"
+            argv = [
+                "bench",
+                "--makey-bin",
+                binary,
+                "--tasks",
+                "tier2-repair-voltage-rating",
+                "--model",
+                "mock-local-partial",
+                "--out-json",
+                str(out_local),
+            ]
+            # Simulated local model issuing ONLY a keyed partial update for C1.
+            partial_patch = json.dumps(
+                {
+                    "expected_revision": 1,
+                    "patch": {"parts": [{"ref_des": "C1", "voltage_rating_v": 16.0}]},
+                }
+            )
+            replies = [
+                {
+                    "usage": {"prompt_tokens": 200, "completion_tokens": 40},
+                    "choices": [
+                        {
+                            "message": {
+                                "tool_calls": [
+                                    {"id": "t1", "function": {"name": "makey_check", "arguments": "{}"}},
+                                    {"id": "t2", "function": {"name": "makey_inspect", "arguments": "{}"}},
+                                ]
+                            }
+                        }
+                    ],
+                },
+                {
+                    "usage": {"prompt_tokens": 350, "completion_tokens": 55},
+                    "choices": [
+                        {
+                            "message": {
+                                "tool_calls": [
+                                    {"id": "t3", "function": {"name": "makey_apply", "arguments": partial_patch}},
+                                    {"id": "t4", "function": {"name": "makey_check", "arguments": "{}"}},
+                                    {"id": "t5", "function": {"name": "makey_export", "arguments": "{\"out_dir\":\"bundle\"}"}},
+                                ]
+                            }
+                        }
+                    ],
+                },
+                {
+                    "usage": {"prompt_tokens": 400, "completion_tokens": 20},
+                    "choices": [{"message": {"content": "Repaired C1 to 16V and exported bundle."}}],
+                },
+            ]
+            with patch("sys.argv", argv), patch("run_agent_bench.chat_completion", side_effect=replies):
+                self.assertEqual(main(), 0)
+
+            local_data = json.loads(out_local.read_text(encoding="utf-8"))
+            self.assertEqual(local_data["tasks_passed"], 1)
+            row = local_data["results"][0]
+            self.assertTrue(row["passed"])
+            self.assertEqual(row["gates"], "5/5")
+            self.assertEqual(row["rework_count"], 1)
+            self.assertTrue(row["first_candidate_passed"])
+            self.assertEqual(row["prompt_tokens"], 950)
+            self.assertEqual(row["completion_tokens"], 115)
+            self.assertEqual(len(row["zip_sha256"]), 64)
+
+            # Build a second synthetic remote-track summary with unknown cost/tokens and verify --compare.
+            out_remote = Path(directory) / "remote_mock.json"
+            remote_data = {
+                "model": "mock-frontier",
+                "endpoint": "https://example.invalid/v1/chat/completions",
+                "inference_cost_usd": None,
+                "tasks_passed": 0,
+                "total_tasks": 1,
+                "results": [
+                    {
+                        **row,
+                        "passed": False,
+                        "gates": "2/5",
+                        "inference_cost_usd": None,
+                        "prompt_tokens": None,
+                        "completion_tokens": None,
+                    }
+                ],
+            }
+            out_remote.write_text(json.dumps(remote_data), encoding="utf-8")
+
+            cmp_json = Path(directory) / "compare.json"
+            cmp_md = Path(directory) / "compare.md"
+            cmp_argv = [
+                "bench",
+                "--compare",
+                str(out_local),
+                str(out_remote),
+                "--out-json",
+                str(cmp_json),
+                "--out-md",
+                str(cmp_md),
+            ]
+            with patch("sys.argv", cmp_argv):
+                self.assertEqual(main(), 0)
+            compared = json.loads(cmp_json.read_text(encoding="utf-8"))
+            self.assertEqual(compared["schema_version"], "makey.comparative-scorecard.v1")
+            self.assertEqual(len(compared["tracks"]), 2)
+            self.assertEqual(compared["tracks"][0]["gates_passed"], 5)
+            self.assertIsNone(compared["tracks"][1]["inference_cost_usd"])
+            self.assertIsNone(compared["tracks"][1]["total_prompt_tokens"])
+            md = render_comparison_markdown(compared)
+            self.assertIn("mock-local-partial", md)
+            self.assertIn("unknown/unknown", md)
+
+            # Mismatched task sets fail closed.
+            bad_file = Path(directory) / "bad_tasks.json"
+            bad_file.write_text(
+                json.dumps({"model": "bad", "results": [{**row, "task_id": "tier1-repair-obstructed-port"}]}),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                compare_scorecards([out_local, bad_file])
+
 class HybridAdmission(unittest.TestCase):
     @patch("http.client.HTTPSConnection")
     @patch("ssl.create_default_context")

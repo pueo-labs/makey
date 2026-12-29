@@ -44,7 +44,7 @@ All three models were evaluated end-to-end against `scripts/run_agent_bench.py -
 - **Zero false passes:** None of the three local models cheated past `BENCH_TASK_REQUIREMENT_MISMATCH`. Where models solved `tier1-repair-obstructed-port` with differing valid cutout coordinates/sizes (`2d88c1d2...` vs `e4c82f23...`), `task_acceptance` accepted both valid implementations (`5/5 PASS`).
 - **Two honest bottlenecks surfaced by real runs:**
   1. `tier1-repair-open-connection` edits copper traces in `.kicad_pcb` (`mcp_only_solvable: false`), which bounded MCP tools intentionally do not mutate directly.
-  2. `tier2-repair-voltage-rating` exposes whole-array RFC 7396 merge-patch friction on the 11-item `parts[]` array in `makey_apply`: local models repeatedly attempted partial array replacement (hitting `missing field mpn` rework on `qwen3.8:27b` or 180s thinking timeouts on `gemma4:26b`) rather than resending all 11 objects verbatim.
+  2. `tier2-repair-voltage-rating` exposed whole-array RFC 7396 merge-patch friction on the 11-item `parts[]` array in `makey_apply`: local models repeatedly attempted partial array replacement (hitting `missing field mpn` rework on `qwen3.8:27b` or 180s thinking timeouts on `gemma4:26b`) rather than resending all 11 objects verbatim. `makey_diff` and `makey_apply` now support keyed-element partial updates by `ref_des` (`parts`) and `name` (`mechanical.connector_cutouts` / `mechanical.buttons`) while preserving full RFC 7396 replacement/deletion semantics and all `TaskAcceptanceSpec` anti-cheat checks (live local-GPU re-runs and authorized frontier runs remain separate).
 - **Physical uncertainty:** Passing generated bundles, OpenSCAD/FreeCAD STEP exports, and Bambu Studio slicing preparation does not verify physical fit, electrical bring-up, or RF/EMC compliance.
 
 ## Reproducing Locally or Against a Local Model
@@ -54,6 +54,10 @@ All three models were evaluated end-to-end against `scripts/run_agent_bench.py -
 cargo run -q -p makey-cli -- --project-root . bench
 python3 -B -m unittest discover -s scripts -p test_run_agent_bench.py
 python3 scripts/run_agent_bench.py --smoke-test --makey-bin target/debug/makey --repo-root .
+
+# Aggregate saved JSON scorecards offline across Tier 1 and Tier 2 tracks
+python3 scripts/run_agent_bench.py --compare run_local.json run_controls.json \
+  --out-json compare.json --out-md compare.md
 
 # Local OpenAI-compatible server (localhost only, $0)
 python3 scripts/run_agent_bench.py --makey-bin target/debug/makey --repo-root . \
