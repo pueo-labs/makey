@@ -1,6 +1,11 @@
 # Roadmap
 
-Status: **Public MIT release (`v0.4.3`) with offline workbench core, `ubuntu-latest` OpenSCAD/FreeCAD CI checks, real local `bambu-studio` CLI slicing, `.obj`/`.step` + fiducial photo-to-CAD, qualified requirement-enforcing benchmark grading, and `$0` live local comparative runs (`Qwen4-35B-A3B`, `qwen3.8:27b`, `gemma4:26b`) verified; physical bench bring-up, hardware purchases, and authorized frontier comparative trials remain gated on explicit authorization.**
+Status: **Public MIT release (`v0.5.0`) with offline workbench core, keyed partial manifest patches and offline benchmark comparison (`#16`), STL isometric preview, exploded schematic, and diagnostic fallback inspection cards (`#17`), `ubuntu-latest` OpenSCAD/FreeCAD CI checks, real local `bambu-studio` CLI slicing, `.obj`/`.step` + fiducial photo-to-CAD, qualified requirement-enforcing benchmark grading, and `$0` live local comparative runs (`Qwen4-35B-A3B`, `qwen3.8:27b`, `gemma4:26b`) verified; physical bench bring-up, hardware purchases, and authorized frontier comparative trials remain gated on explicit authorization.**
+
+## Keyed partial patches and inspection cards in 0.5.0
+
+- Added keyed partial manifest patch support and offline benchmark comparison (`#16`).
+- Added STL isometric preview, exploded schematic, and diagnostic fallback inspection cards (`#12`, `#17`).
 
 ## Inspection cards and tessellation study in 0.4.3
 
