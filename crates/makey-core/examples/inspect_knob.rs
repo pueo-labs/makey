@@ -2,6 +2,7 @@
 //! No CAD executables, geometry changes or fit decisions.
 use makey_core::{
     cad::{format_ascii_stl, parse_stl_bytes},
+    inspect_card::{DimensionProvenance, PanelRect, project_mesh_isometric, xml_escape},
     reconstruct::{CapturePackage, build_cylindrical_knob_mesh},
     sandbox::ProjectSandbox,
     schema::{CheckStatus, EvidenceReport, SCHEMA_VERSION, sha256_bytes},
@@ -20,11 +21,24 @@ const FEATURES: [(&str, &str); 4] = [
     ("shaft_bore_diameter_mm", "Bore diameter"),
     ("shaft_bore_depth_mm", "Bore depth"),
 ];
+const ISO_PANEL: PanelRect = PanelRect {
+    x: 860.0,
+    y: 104.0,
+    width: 344.0,
+    height: 260.0,
+};
+
+#[derive(Debug, Clone, Copy, Default)]
+struct RenderOptions {
+    isometric: bool,
+    show_diagnostics: bool,
+}
 
 #[derive(Debug, Clone, Serialize)]
 struct BaselineComparison {
     baseline_bytes: usize,
     card_bytes: usize,
+    isometric_card_bytes: usize,
     baseline_fits_viewport: bool,
     card_fits_viewport: bool,
     baseline_uniform_scale: bool,
@@ -36,19 +50,79 @@ struct BaselineComparison {
     card_aligned_count: usize,
     card_different_count: usize,
     card_byte_deterministic: bool,
+    isometric_visible_triangles: usize,
+    isometric_fits_panel: bool,
+    isometric_byte_deterministic: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct KnobFeatureSummary {
+    feature: String,
+    label: String,
+    measured_mm: Option<f64>,
+    uncertainty_mm: Option<f64>,
+    stl_mm: Option<f64>,
+    provenance: DimensionProvenance,
+    status: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct KnobCardSummary {
+    object_name: String,
+    report_status: CheckStatus,
+    isometric_included: bool,
+    svg_bytes: usize,
+    uniform_scale_px_per_mm: Option<f64>,
+    isometric_visible_triangles: Option<usize>,
+    isometric_fits_panel: Option<bool>,
+    capture_sha256: String,
+    table_sha256: Option<String>,
+    stl_sha256: Option<String>,
+    features: Vec<KnobFeatureSummary>,
+    diagnostic_codes: Vec<String>,
+    unknown_properties: Vec<String>,
 }
 
 fn main() -> Fallible<()> {
-    let mut args = std::env::args_os().skip(1);
-    let first = args.next().ok_or("Supply a fixture directory")?;
-    if first == "--compare" {
-        let root = args
-            .next()
-            .ok_or("Supply a fixture directory after --compare")?;
-        let summary = compare_dir(Path::new(&root))?;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        return Err(
+            "Usage: inspect_knob [--compare | --json] [--isometric] [--show-diagnostics] <dir>"
+                .into(),
+        );
+    }
+    let mut compare_mode = false;
+    let mut json_mode = false;
+    let mut opts = RenderOptions::default();
+    let mut root: Option<String> = None;
+    for arg in args {
+        match arg.as_str() {
+            "--compare" => compare_mode = true,
+            "--json" => json_mode = true,
+            "--isometric" => opts.isometric = true,
+            "--show-diagnostics" => opts.show_diagnostics = true,
+            flag if flag.starts_with('-') => {
+                return Err(format!("Unknown flag '{flag}'").into());
+            }
+            path => {
+                if root.is_some() {
+                    return Err("Supply only one fixture directory".into());
+                }
+                root = Some(path.to_string());
+            }
+        }
+    }
+    let root_str = root.ok_or("Supply a fixture directory")?;
+    let root_path = Path::new(&root_str);
+    if compare_mode {
+        let summary = compare_dir(root_path)?;
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+    } else if json_mode {
+        let (_, summary) = render_with_summary(root_path, opts)?;
         println!("{}", serde_json::to_string_pretty(&summary)?);
     } else {
-        println!("{}", render(Path::new(&first))?);
+        let (svg, _) = render_with_summary(root_path, opts)?;
+        println!("{svg}");
     }
     Ok(())
 }
@@ -67,15 +141,138 @@ fn read_bounded(sandbox: &ProjectSandbox, name: &str) -> Fallible<Vec<u8>> {
     Ok(bytes)
 }
 
+#[cfg(test)]
 fn render(root: &Path) -> Fallible<String> {
+    Ok(render_with_summary(root, RenderOptions::default())?.0)
+}
+
+fn render_with_summary(root: &Path, opts: RenderOptions) -> Fallible<(String, KnobCardSummary)> {
     let sandbox = ProjectSandbox::new(root)?;
-    let report = serde_json::from_slice(&read_bounded(&sandbox, "report.json")?)?;
-    inspect(
+    let report: EvidenceReport = serde_json::from_slice(&read_bounded(&sandbox, "report.json")?)?;
+    let input = read_bounded(&sandbox, CAPTURE)?;
+    if opts.show_diagnostics && report.status != CheckStatus::Pass {
+        return inspect_blocked_fallback(&report, &input);
+    }
+    inspect_with_options(
         &report,
-        &read_bounded(&sandbox, CAPTURE)?,
+        &input,
         &read_bounded(&sandbox, TABLE)?,
         &read_bounded(&sandbox, STL)?,
+        opts,
     )
+}
+
+fn inspect_blocked_fallback(
+    report: &EvidenceReport,
+    input: &[u8],
+) -> Fallible<(String, KnobCardSummary)> {
+    let capture_sha = sha256_bytes(input);
+    if report.command != "reconstruct"
+        || report.schema_version != SCHEMA_VERSION
+        || report.input_hashes.get(CAPTURE) != Some(&capture_sha)
+    {
+        return Err("Blocked diagnostic card requires matching capture SHA-256 and report".into());
+    }
+    let capture: CapturePackage = serde_json::from_slice(input)?;
+    let mut features = Vec::new();
+    for (key, label) in FEATURES {
+        let found = capture.measurements.iter().find(|m| m.feature == key);
+        let (measured_mm, uncertainty_mm, prov, status) = match found {
+            Some(m) if m.measured_mm.is_some() && m.uncertainty_mm.is_some() => (
+                m.measured_mm,
+                m.uncertainty_mm,
+                DimensionProvenance::Measured,
+                "Observed (no STL)".to_string(),
+            ),
+            _ => (
+                None,
+                None,
+                DimensionProvenance::Unknown,
+                "Missing / Unobservable".to_string(),
+            ),
+        };
+        features.push(KnobFeatureSummary {
+            feature: key.to_string(),
+            label: label.to_string(),
+            measured_mm,
+            uncertainty_mm,
+            stl_mm: None,
+            provenance: prov,
+            status,
+        });
+    }
+    let diag_codes: Vec<String> = report.diagnostics.iter().map(|d| d.code.clone()).collect();
+    let status_label = format!("{:?}", report.status).to_uppercase();
+    let safe_name = xml_escape(&capture.object_name);
+    let mut svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 620" width="880" height="620" preserveAspectRatio="xMidYMid meet" font-family="sans-serif" fill="#183246" font-size="15" role="img" aria-labelledby="title desc">
+<title id="title">{safe_name} | Reconstruction {status_label}</title>
+<desc id="desc">Diagnostic fallback card for a blocked or failed knob reconstruction. No geometry emitted. Physical fit unknown.</desc>
+<rect width="880" height="620" fill="#fbf7f6"/>
+<rect x="36" y="18" width="808" height="44" fill="#fdeceb" stroke="#b42318" stroke-width="2" stroke-dasharray="8 4"/>
+<text x="52" y="46" font-size="18" font-weight="bold" fill="#8b1a10">NO GEOMETRY EMITTED / VERIFIER {status_label}</text>
+<text x="828" y="46" text-anchor="end" font-size="14" font-weight="bold" fill="#8b1a10">Physical fit unknown</text>
+<text x="36" y="92" font-size="20" font-weight="bold">{safe_name} / Diagnostic fallback</text>
+<text x="36" y="122" font-weight="bold">Feature (mm)</text><text x="236" y="122" font-weight="bold">Measured ± uncertainty</text><text x="480" y="122" font-weight="bold">Provenance</text><text x="610" y="122" font-weight="bold">Status</text>
+<path d="M36 132H844" stroke="#acbec6"/>
+"##
+    );
+    for (i, row) in features.iter().enumerate() {
+        let y = 160 + i * 28;
+        let val_s = match (row.measured_mm, row.uncertainty_mm) {
+            (Some(v), Some(u)) => format!("{v:.4} ± {u:.4}"),
+            _ => "Unknown".to_string(),
+        };
+        writeln!(
+            svg,
+            r#"<g transform="translate(0 {y})"><text x="36">{}</text><text x="236">{val_s}</text><text x="480">{}</text><text x="610">{}</text></g>"#,
+            xml_escape(&row.label),
+            row.provenance.label(),
+            xml_escape(&row.status)
+        )?;
+    }
+    writeln!(
+        svg,
+        r##"<path d="M36 286H844" stroke="#acbec6"/><text x="36" y="314" font-weight="bold">Blocking verifier diagnostics ({})</text>"##,
+        report.diagnostics.len()
+    )?;
+    for (i, diag) in report.diagnostics.iter().take(6).enumerate() {
+        let y = 342 + i * 26;
+        writeln!(
+            svg,
+            r##"<text x="36" y="{y}" fill="#8b1a10">[{}] {}</text>"##,
+            xml_escape(&diag.code),
+            xml_escape(&diag.message)
+        )?;
+    }
+    writeln!(
+        svg,
+        r##"<path d="M36 520H844" stroke="#acbec6"/>
+<text x="36" y="548">No CAD mesh invented for unobservable or failed inputs. Physical fit, material, and photo registration: Unknown.</text>
+<text x="36" y="582" font-family="monospace" font-size="13">Capture SHA-256  {capture_sha}</text>
+</svg>"##
+    )?;
+    let summary = KnobCardSummary {
+        object_name: capture.object_name,
+        report_status: report.status,
+        isometric_included: false,
+        svg_bytes: svg.len(),
+        uniform_scale_px_per_mm: None,
+        isometric_visible_triangles: None,
+        isometric_fits_panel: None,
+        capture_sha256: capture_sha,
+        table_sha256: None,
+        stl_sha256: None,
+        features,
+        diagnostic_codes: diag_codes,
+        unknown_properties: vec![
+            "physical_fit".into(),
+            "material".into(),
+            "photo_registration".into(),
+            "print_tolerance".into(),
+        ],
+    };
+    Ok((svg, summary))
 }
 
 fn compare_dir(root: &Path) -> Fallible<BaselineComparison> {
@@ -103,6 +300,12 @@ fn compare_against_baseline(
 ) -> Fallible<BaselineComparison> {
     let card = inspect(report, input, table, mesh)?;
     let card_repeat = inspect(report, input, table, mesh)?;
+    let iso_opts = RenderOptions {
+        isometric: true,
+        show_diagnostics: false,
+    };
+    let (iso_card, iso_summary) = inspect_with_options(report, input, table, mesh, iso_opts)?;
+    let (iso_repeat, _) = inspect_with_options(report, input, table, mesh, iso_opts)?;
     let hashes = [input, table, mesh].map(sha256_bytes);
     let (baseline_fits_viewport, baseline_uniform_scale) = analyze_baseline_svg(overlay)?;
     let (card_fits_viewport, card_uniform_scale) = analyze_card_svg(&card)?;
@@ -114,6 +317,7 @@ fn compare_against_baseline(
     Ok(BaselineComparison {
         baseline_bytes: overlay.len(),
         card_bytes: card.len(),
+        isometric_card_bytes: iso_card.len(),
         baseline_fits_viewport,
         card_fits_viewport,
         baseline_uniform_scale,
@@ -125,6 +329,9 @@ fn compare_against_baseline(
         card_aligned_count: card.matches("Aligned").count(),
         card_different_count: card.matches("Different").count(),
         card_byte_deterministic: card == card_repeat,
+        isometric_visible_triangles: iso_summary.isometric_visible_triangles.unwrap_or(0),
+        isometric_fits_panel: iso_summary.isometric_fits_panel.unwrap_or(false),
+        isometric_byte_deterministic: iso_card == iso_repeat,
     })
 }
 
@@ -278,6 +485,16 @@ fn analyze_card_svg(svg: &str) -> Fallible<(bool, bool)> {
 }
 
 fn inspect(report: &EvidenceReport, input: &[u8], table: &[u8], mesh: &[u8]) -> Fallible<String> {
+    Ok(inspect_with_options(report, input, table, mesh, RenderOptions::default())?.0)
+}
+
+fn inspect_with_options(
+    report: &EvidenceReport,
+    input: &[u8],
+    table: &[u8],
+    mesh: &[u8],
+    opts: RenderOptions,
+) -> Fallible<(String, KnobCardSummary)> {
     let hashes = [input, table, mesh].map(sha256_bytes);
     if report.command != "reconstruct"
         || report.schema_version != SCHEMA_VERSION
@@ -322,7 +539,6 @@ fn inspect(report: &EvidenceReport, input: &[u8], table: &[u8], mesh: &[u8]) -> 
         uncertainty[i] = unc;
     }
     let [od, h, b, d] = measured;
-    // Only the generator's known 32-sided profile has the ring topology below.
     let expected = build_cylindrical_knob_mesh(od, h, b, d, 32);
     if format_ascii_stl(&capture.object_name, &expected).as_bytes() != mesh {
         return Err("STL does not match the measured knob generator".into());
@@ -331,8 +547,6 @@ fn inspect(report: &EvidenceReport, input: &[u8], table: &[u8], mesh: &[u8]) -> 
     if triangles.len() != 256 {
         return Err("Unexpected topology".into());
     }
-    // Each eight-facet sector begins with the top fan, followed by the wall,
-    // rim and bore. Read rounded vertices from the emitted STL, not the input.
     let mut outer = Vec::new();
     let mut inner = Vec::new();
     for sector in triangles.as_chunks::<8>().0 {
@@ -370,47 +584,106 @@ fn inspect(report: &EvidenceReport, input: &[u8], table: &[u8], mesh: &[u8]) -> 
     let top = 468.0 - bottom;
     let ceiling = bottom - depth * scale;
     let length = 10.0_f64.powf((110.0 / scale).log10().floor());
+
+    let iso_proj = if opts.isometric {
+        Some(project_mesh_isometric(&triangles, ISO_PANEL, 12.0)?)
+    } else {
+        None
+    };
+
+    let card_w = if opts.isometric { 1240 } else { 880 };
+    let right_x = card_w - 36;
+    let panel_dividers = if opts.isometric {
+        format!("M36 60H{right_x} M440 78V368 M844 78V368 M36 378H{right_x}")
+    } else {
+        format!("M36 60H{right_x} M440 78V368 M36 378H{right_x}")
+    };
+
     let mut svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 740" width="880" height="740" preserveAspectRatio="xMidYMid meet" font-family="sans-serif" fill="#183246" font-size="16" role="img" aria-labelledby="title desc">
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {card_w} 740" width="{card_w}" height="740" preserveAspectRatio="xMidYMid meet" font-family="sans-serif" fill="#183246" font-size="16" role="img" aria-labelledby="title desc">
 <title id="title">Organizer knob | STL inspection</title>
 <desc id="desc">Bottom outline and axial section in millimetres. Measured and emitted values listed below. Physical fit unknown.</desc>
-<rect width="880" height="740" fill="#f8fafb"/>
+<rect width="{card_w}" height="740" fill="#f8fafb"/>
 <text x="36" y="42" font-size="24" font-weight="bold">Organizer knob / STL inspection</text>
-<text x="844" y="40" text-anchor="end">Physical fit unknown</text>
-<path d="M36 60H844 M440 78V368 M36 378H844" stroke="#acbec6"/>
+<text x="{right_x}" y="40" text-anchor="end">Physical fit unknown</text>
+<path d="{panel_dividers}" stroke="#acbec6"/>
 <text x="220" y="88" text-anchor="middle">01   Bottom face</text>
 <text x="660" y="88" text-anchor="middle">02   Axial section</text>
-<g fill="#d2e8e8" stroke="#183246" stroke-width="1.5">
+"##
+    );
+    if opts.isometric {
+        svg.push_str(
+            r#"<text x="1032" y="88" text-anchor="middle">03   Isometric preview (STL)</text>"#,
+        );
+        svg.push('\n');
+    }
+    write!(
+        svg,
+        r##"<g fill="#d2e8e8" stroke="#183246" stroke-width="1.5">
 <path fill-rule="evenodd" d="{outline}"/>
 <path d="M{left} {bottom}V{top}H{right}V{bottom}H{ir}V{ceiling}H{il}V{bottom}Z"/>
 </g>
 <path stroke="#306775" stroke-dasharray="7 5" d="M220 104V364 M660 104V364"/>
-<path stroke="#183246" stroke-width="2" d="M36 392v10m0 -5h{bar}v-5m0 5v5"/>
-<text x="162" y="403">{length:.3} mm   /   same scale in both views</text>
-<text x="36" y="447" font-weight="bold">Feature (mm)</text><text x="252" y="447">Measured ± uncertainty</text><text x="554" y="447">STL (mm)</text><text x="704" y="447">Comparison</text>
 "##,
         left = 660.0 - half,
         right = 660.0 + half,
         ir = 660.0 + cut,
         il = 660.0 - cut,
+    )?;
+    if let Some(ref proj) = iso_proj {
+        writeln!(svg, r#"<g id="view-isometric">"#)?;
+        svg.push_str(&proj.svg_markup);
+        svg.push_str("</g>\n");
+        writeln!(
+            svg,
+            r##"<text x="1032" y="366" text-anchor="middle" font-size="12" fill="#466375">Actual STL mesh ({} visible tris, uncalibrated)</text>"##,
+            proj.visible_triangles
+        )?;
+    }
+    writeln!(
+        svg,
+        r##"<path stroke="#183246" stroke-width="2" d="M36 392v10m0 -5h{bar}v-5m0 5v5"/>
+<text x="162" y="403">{length:.3} mm   /   same scale in both orthographic views</text>
+<text x="36" y="447" font-weight="bold">Feature (mm)</text><text x="220" y="447">Measured ± uncertainty</text><text x="456" y="447">STL (mm)</text><text x="582" y="447">Provenance</text><text x="720" y="447">Comparison</text>"##,
         bar = scale * length
-    );
+    )?;
+
+    let mut feature_summaries = Vec::new();
     for (i, actual) in [diameter, height, bore, depth].into_iter().enumerate() {
-        let status = if format!("{actual:.4}") != format!("{:.4}", measured[i]) {
-            "Different"
+        let differs = format!("{actual:.4}") != format!("{:.4}", measured[i]);
+        let status = if differs { "Different" } else { "Aligned" };
+        let prov = if differs {
+            DimensionProvenance::Inferred
         } else {
-            "Aligned"
+            DimensionProvenance::Measured
+        };
+        let prov_label = if differs {
+            "Inferred (clamped)"
+        } else {
+            "Measured"
         };
         writeln!(
             svg,
-            r#"<g transform="translate(0 {})"><text x="36">{}</text><text x="252">{:.4} ± {:.4}</text><text x="554">{actual:.4}</text><text x="704">{status}</text></g>"#,
+            r#"<g transform="translate(0 {})"><text x="36">{}</text><text x="220">{:.4} ± {:.4}</text><text x="456">{actual:.4}</text><text x="582">{prov_label}</text><text x="720">{status}</text></g>"#,
             475 + i * 27,
             FEATURES[i].1,
             measured[i],
             uncertainty[i]
         )?;
+        feature_summaries.push(KnobFeatureSummary {
+            feature: FEATURES[i].0.to_string(),
+            label: FEATURES[i].1.to_string(),
+            measured_mm: Some(measured[i]),
+            uncertainty_mm: Some(uncertainty[i]),
+            stl_mm: Some(actual),
+            provenance: prov,
+            status: status.to_string(),
+        });
     }
-    svg.push_str(r##"<path d="M36 576H844" stroke="#acbec6"/><text x="36" y="605">Compared at four decimal places. No photo registration or fit verification.</text>"##);
+    writeln!(
+        svg,
+        r##"<path d="M36 576H{right_x}" stroke="#acbec6"/><text x="36" y="605">Compared at four decimal places. Unknown: physical fit, material, photo registration, print tolerance.</text>"##
+    )?;
     for (i, hash) in hashes.iter().enumerate() {
         writeln!(
             svg,
@@ -420,7 +693,31 @@ fn inspect(report: &EvidenceReport, input: &[u8], table: &[u8], mesh: &[u8]) -> 
         )?;
     }
     svg.push_str("</svg>");
-    Ok(svg)
+
+    let iso_fits = iso_proj
+        .as_ref()
+        .map(|p| ISO_PANEL.contains_bounds(p.bounds, 0.05));
+    let summary = KnobCardSummary {
+        object_name: capture.object_name,
+        report_status: report.status,
+        isometric_included: opts.isometric,
+        svg_bytes: svg.len(),
+        uniform_scale_px_per_mm: Some(scale),
+        isometric_visible_triangles: iso_proj.as_ref().map(|p| p.visible_triangles),
+        isometric_fits_panel: iso_fits,
+        capture_sha256: hashes[0].clone(),
+        table_sha256: Some(hashes[1].clone()),
+        stl_sha256: Some(hashes[2].clone()),
+        features: feature_summaries,
+        diagnostic_codes: report.diagnostics.iter().map(|d| d.code.clone()).collect(),
+        unknown_properties: vec![
+            "physical_fit".into(),
+            "material".into(),
+            "photo_registration".into(),
+            "print_tolerance".into(),
+        ],
+    };
+    Ok((svg, summary))
 }
 
 #[cfg(test)]
@@ -471,6 +768,8 @@ mod tests {
         assert_eq!(svg.matches("Aligned").count(), 4);
         assert!(svg.contains("28.1000 ± 0.1000"));
         assert!(svg.contains("Physical fit unknown"));
+        assert!(svg.contains("Measured"));
+        assert!(svg.contains("Unknown: physical fit"));
         assert_eq!(svg, render(root)?);
 
         let cmp = compare_dir(root)?;
@@ -485,6 +784,10 @@ mod tests {
         assert_eq!(cmp.card_aligned_count, 4);
         assert_eq!(cmp.card_different_count, 0);
         assert!(cmp.card_byte_deterministic);
+        assert!(cmp.isometric_card_bytes > cmp.card_bytes);
+        assert!(cmp.isometric_visible_triangles > 30);
+        assert!(cmp.isometric_fits_panel);
+        assert!(cmp.isometric_byte_deterministic);
 
         for name in [CAPTURE, TABLE, STL] {
             let path = root.join(name);
@@ -495,7 +798,6 @@ mod tests {
             assert!(compare_dir(root).is_err());
             fs::write(path, bytes)?;
         }
-        // Stale overlay digest must also be rejected by compare_dir
         let overlay_path = root.join(OVERLAY);
         let overlay_bytes = fs::read(&overlay_path)?;
         fs::write(&overlay_path, b"stale overlay")?;
@@ -523,31 +825,19 @@ mod tests {
                 cmp.baseline_fits_viewport, baseline_expected_fit,
                 "{label}: baseline viewport fit mismatch"
             );
-            assert!(
-                !cmp.baseline_uniform_scale,
-                "{label}: baseline top/side scale must disagree (3.0 vs 2.5 px/mm)"
-            );
-            assert!(
-                !cmp.baseline_shows_bore_depth,
-                "{label}: baseline omits bore depth"
-            );
-            assert!(
-                !cmp.baseline_has_digests,
-                "{label}: baseline omits SHA-256 digests"
-            );
-            assert!(
-                cmp.card_fits_viewport,
-                "{label}: card must fit viewport bounds"
-            );
-            assert!(
-                cmp.card_uniform_scale,
-                "{label}: card must keep uniform scale"
-            );
-            assert!(cmp.card_shows_bore_depth);
-            assert!(cmp.card_has_digests);
+            assert!(!cmp.baseline_uniform_scale, "{label}");
+            assert!(!cmp.baseline_shows_bore_depth, "{label}");
+            assert!(!cmp.baseline_has_digests, "{label}");
+            assert!(cmp.card_fits_viewport, "{label}");
+            assert!(cmp.card_uniform_scale, "{label}");
+            assert!(cmp.card_shows_bore_depth, "{label}");
+            assert!(cmp.card_has_digests, "{label}");
             assert_eq!(cmp.card_aligned_count, 4, "{label}");
             assert_eq!(cmp.card_different_count, 0, "{label}");
             assert!(cmp.card_byte_deterministic, "{label}");
+            assert!(cmp.isometric_fits_panel, "{label}");
+            assert!(cmp.isometric_visible_triangles > 30, "{label}");
+            assert!(cmp.isometric_byte_deterministic, "{label}");
         }
         Ok(())
     }
@@ -559,13 +849,22 @@ mod tests {
 
         let overlay_ok = fs::read_to_string(dir_ok.path().join(OVERLAY))?;
         let overlay_clamped = fs::read_to_string(dir_clamped.path().join(OVERLAY))?;
-        // Baseline schematic ignores bore depth completely and is byte-identical.
         assert_eq!(overlay_ok, overlay_clamped);
 
         let card_ok = render(dir_ok.path())?;
-        let card_clamped = render(dir_clamped.path())?;
+        let (card_clamped, summary) =
+            render_with_summary(dir_clamped.path(), RenderOptions::default())?;
         assert_ne!(card_ok, card_clamped);
         assert!(card_clamped.contains(">16.8000<"));
+        assert!(card_clamped.contains("Inferred (clamped)"));
+        assert_eq!(
+            summary.features[3].provenance,
+            DimensionProvenance::Inferred
+        );
+        assert_eq!(
+            summary.features[0].provenance,
+            DimensionProvenance::Measured
+        );
 
         let cmp = compare_dir(dir_clamped.path())?;
         assert!(cmp.card_fits_viewport);
@@ -578,7 +877,7 @@ mod tests {
     }
 
     #[test]
-    fn reject_unobservable_negative_control() -> Fallible<()> {
+    fn reject_unobservable_negative_control_and_render_diagnostic_fallback() -> Fallible<()> {
         let dir = ScopedTempDir::new("inspect-knob-unobs")?;
         let root = dir.path();
         fs::write(root.join(CAPTURE), UNOBSERVABLE)?;
@@ -597,8 +896,43 @@ mod tests {
         assert!(!root.join(STL).exists());
         assert!(!root.join(OVERLAY).exists());
         fs::write(root.join("report.json"), to_vec(&report)?)?;
+
+        // Default strict render and --compare refuse blocked reports.
         assert!(render(root).is_err());
         assert!(compare_dir(root).is_err());
+
+        // Opt-in --show-diagnostics renders a clear blocked/unknown fallback card bound to capture SHA-256.
+        let (fallback_svg, summary) = render_with_summary(
+            root,
+            RenderOptions {
+                isometric: false,
+                show_diagnostics: true,
+            },
+        )?;
+        assert!(fallback_svg.contains("NO GEOMETRY EMITTED / VERIFIER BLOCKED"));
+        assert!(fallback_svg.contains("RECON_UNOBSERVABLE_DIMENSION"));
+        assert!(fallback_svg.contains("Missing / Unobservable"));
+        assert!(fallback_svg.contains(&sha256_bytes(UNOBSERVABLE)));
+        assert_eq!(summary.report_status, CheckStatus::Blocked);
+        assert!(
+            summary
+                .features
+                .iter()
+                .any(|f| f.provenance == DimensionProvenance::Unknown)
+        );
+
+        // Even --show-diagnostics refuses a stale/tampered capture file.
+        fs::write(root.join(CAPTURE), b"tampered")?;
+        assert!(
+            render_with_summary(
+                root,
+                RenderOptions {
+                    isometric: false,
+                    show_diagnostics: true,
+                },
+            )
+            .is_err()
+        );
         Ok(())
     }
 
@@ -657,6 +991,7 @@ mod tests {
         assert_eq!(svg.matches("Different").count(), 1);
         Ok(())
     }
+
     #[test]
     fn reject_ambiguous_or_unresolved_evidence() {
         let dims = [28., 18., 6., 10.];

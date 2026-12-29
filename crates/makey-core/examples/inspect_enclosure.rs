@@ -2,12 +2,17 @@
 //! No CAD executables, geometry changes, or physical fit claims.
 use makey_core::{
     cad::{MeshStats, Triangle, compute_mesh_stats, parse_mesh_file, parse_stl_bytes},
+    inspect_card::{
+        DimensionProvenance, PanelRect, project_mesh_isometric, render_exploded_schematic_svg,
+        xml_escape,
+    },
     sandbox::ProjectSandbox,
     schema::{
         CheckStatus, EvidenceReport, MANIFEST_FILENAME, ProjectManifest, SCHEMA_VERSION, Severity,
         sha256_bytes,
     },
 };
+use serde::Serialize;
 use std::{collections::BTreeMap, error::Error, fmt::Write, path::Path};
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
@@ -20,12 +25,90 @@ const PANEL_INNER_W: f64 = 248.0;
 const PANEL_INNER_H: f64 = 188.0;
 const PANEL_CENTERS_X: [f64; 3] = [180.0, 480.0, 780.0];
 const PANEL_CENTER_Y: f64 = 210.0;
+const ISO_PANEL: PanelRect = PanelRect {
+    x: 44.0,
+    y: 416.0,
+    width: 420.0,
+    height: 212.0,
+};
+const EXPLODED_PANEL: PanelRect = PanelRect {
+    x: 496.0,
+    y: 416.0,
+    width: 420.0,
+    height: 212.0,
+};
+
+#[derive(Debug, Clone, Copy, Default)]
+struct RenderOptions {
+    isometric: bool,
+    show_diagnostics: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ApertureCardFinding {
+    name: String,
+    face: String,
+    cutout: String,
+    required_clearance: String,
+    provenance: DimensionProvenance,
+    finding: String,
+    failed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct EnclosureCardSummary {
+    project_id: String,
+    project_revision: u64,
+    report_status: CheckStatus,
+    isometric_included: bool,
+    svg_bytes: usize,
+    uniform_scale_px_per_mm: f64,
+    stl_triangles: usize,
+    isometric_visible_triangles: Option<usize>,
+    isometric_fits_panel: Option<bool>,
+    exploded_fits_panel: Option<bool>,
+    manifest_sha256: String,
+    stl_sha256: String,
+    threemf_sha256: Option<String>,
+    apertures: Vec<ApertureCardFinding>,
+    cad_diagnostic_codes: Vec<String>,
+    unknown_properties: Vec<String>,
+}
 
 fn main() -> Fallible<()> {
-    let root = std::env::args_os()
-        .nth(1)
-        .ok_or("Supply a verified project directory containing report.json")?;
-    println!("{}", render(Path::new(&root))?);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        return Err(
+            "Usage: inspect_enclosure [--json] [--isometric] [--show-diagnostics] <project-dir>"
+                .into(),
+        );
+    }
+    let mut json_mode = false;
+    let mut opts = RenderOptions::default();
+    let mut root: Option<String> = None;
+    for arg in args {
+        match arg.as_str() {
+            "--json" => json_mode = true,
+            "--isometric" => opts.isometric = true,
+            "--show-diagnostics" => opts.show_diagnostics = true,
+            flag if flag.starts_with('-') => {
+                return Err(format!("Unknown flag '{flag}'").into());
+            }
+            path => {
+                if root.is_some() {
+                    return Err("Supply only one verified project directory".into());
+                }
+                root = Some(path.to_string());
+            }
+        }
+    }
+    let root_str = root.ok_or("Supply a verified project directory containing report.json")?;
+    let (svg, summary) = render_with_summary(Path::new(&root_str), opts)?;
+    if json_mode {
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+    } else {
+        println!("{svg}");
+    }
     Ok(())
 }
 
@@ -43,22 +126,15 @@ fn read_bounded(sandbox: &ProjectSandbox, rel: &str) -> Fallible<Vec<u8>> {
     Ok(bytes)
 }
 
-fn xml_escape(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
-        }
-    }
-    out
+#[cfg(test)]
+fn render(root: &Path) -> Fallible<String> {
+    Ok(render_with_summary(root, RenderOptions::default())?.0)
 }
 
-fn render(root: &Path) -> Fallible<String> {
+fn render_with_summary(
+    root: &Path,
+    opts: RenderOptions,
+) -> Fallible<(String, EnclosureCardSummary)> {
     let sandbox = ProjectSandbox::new(root)?;
     let report: EvidenceReport = serde_json::from_slice(&read_bounded(&sandbox, "report.json")?)?;
     let manifest_bytes = read_bounded(&sandbox, MANIFEST_FILENAME)?;
@@ -77,34 +153,52 @@ fn render(root: &Path) -> Fallible<String> {
         }
         None => None,
     };
-    inspect(
+    inspect_with_options(
         &report,
         &manifest,
         &manifest_bytes,
         stl_rel,
         &stl_bytes,
         mf_info,
+        opts,
     )
 }
 
-fn inspect(
+fn aperture_failure_code(report: &EvidenceReport, name: &str) -> Option<String> {
+    report
+        .diagnostics
+        .iter()
+        .find(|d| {
+            d.severity == Severity::Error
+                && d.code.starts_with("CAD_")
+                && (d.message.contains(name) || d.design_object.contains(name))
+        })
+        .map(|d| d.code.clone())
+}
+
+fn inspect_with_options(
     report: &EvidenceReport,
     manifest: &ProjectManifest,
     manifest_bytes: &[u8],
     stl_rel: &str,
     stl_bytes: &[u8],
     mf_info: Option<(&str, Vec<u8>, MeshStats)>,
-) -> Fallible<String> {
+    opts: RenderOptions,
+) -> Fallible<(String, EnclosureCardSummary)> {
     let manifest_sha = sha256_bytes(manifest_bytes);
     let stl_sha = sha256_bytes(stl_bytes);
     let has_cad_error = report
         .diagnostics
         .iter()
         .any(|d| d.severity == Severity::Error || d.code.starts_with("CAD_"));
+    let status_allowed = if opts.show_diagnostics {
+        matches!(report.status, CheckStatus::Pass | CheckStatus::Fail)
+    } else {
+        report.status == CheckStatus::Pass && !has_cad_error
+    };
     if report.command != "check"
         || report.schema_version != SCHEMA_VERSION
-        || report.status != CheckStatus::Pass
-        || has_cad_error
+        || !status_allowed
         || report.project_revision != manifest.revision
         || report.data["project_id"] != manifest.project_id
         || report.input_hashes.get(MANIFEST_FILENAME) != Some(&manifest_sha)
@@ -117,8 +211,12 @@ fn inspect(
     }
 
     let mut digest_rows = vec![
-        ("Manifest", MANIFEST_FILENAME.to_string(), manifest_sha),
-        ("STL     ", stl_rel.to_string(), stl_sha),
+        (
+            "Manifest",
+            MANIFEST_FILENAME.to_string(),
+            manifest_sha.clone(),
+        ),
+        ("STL     ", stl_rel.to_string(), stl_sha.clone()),
     ];
 
     let spec = &manifest.mechanical;
@@ -147,6 +245,7 @@ fn inspect(
     }
 
     let mut mf_summary = String::from("none");
+    let mut threemf_sha = None;
     if let Some((mf_rel, mf_bytes, mf_stats)) = mf_info {
         let mf_sha = sha256_bytes(&mf_bytes);
         if report.input_hashes.get(mf_rel) != Some(&mf_sha) {
@@ -162,6 +261,7 @@ fn inspect(
             "{:.2} x {:.2} x {:.2} mm ({} tris)",
             mf_stats.size_mm[0], mf_stats.size_mm[1], mf_stats.size_mm[2], mf_stats.triangle_count
         );
+        threemf_sha = Some(mf_sha.clone());
         digest_rows.push(("3MF     ", mf_rel.to_string(), mf_sha));
     }
 
@@ -175,7 +275,6 @@ fn inspect(
         return Err("Wall thickness unresolved at card scale".into());
     }
 
-    // 01: Top face (XY at Z = max_z) directly from STL triangles
     let top_tris = collect_face_tris(&stl_tris, 2, max_z, |v| [v[0], v[1]]);
     let top_edges = boundary_edges(&top_tris);
     if top_tris.is_empty() || top_edges.is_empty() {
@@ -188,7 +287,6 @@ fn inspect(
         ]
     };
 
-    // 02: Front face (YZ at X = min_x) directly from STL triangles
     let front_tris = collect_face_tris(&stl_tris, 0, min_x, |v| [v[1], v[2]]);
     let front_edges = boundary_edges(&front_tris);
     if front_tris.is_empty() || front_edges.is_empty() {
@@ -201,7 +299,6 @@ fn inspect(
         ]
     };
 
-    // 03: Midplane section A-A (XZ sliced at Y = mid_y) directly from STL triangles
     let mid_y = 0.5 * (min_y + max_y);
     let section_segs = slice_mesh_at_y(&stl_tris, mid_y);
     if section_segs.is_empty() {
@@ -220,14 +317,46 @@ fn inspect(
     let front_edge_path = format_segment_path(&front_edges, map_front)?;
     let section_path = format_segment_path(&section_segs, map_section)?;
 
-    // Section A-A guide line drawn across Top view at Y = mid_y
     let sec_line_l = map_top(min_x - 3.0, mid_y);
     let sec_line_r = map_top(max_x + 3.0, mid_y);
 
-    // Clearance corridor overlays derived from manifest spec
+    let is_failed = report.status == CheckStatus::Fail || has_cad_error;
+    let cad_diags: Vec<String> = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.code.starts_with("CAD_") || d.severity == Severity::Error)
+        .map(|d| d.code.clone())
+        .collect();
+
     let mut overlay_svg = String::new();
+    let mut aperture_rows: Vec<ApertureCardFinding> = Vec::new();
     for c in &spec.connector_cutouts {
         let [rw, rh] = c.required_plug_clearance_mm;
+        let fail_code = aperture_failure_code(report, &c.name);
+        let (stroke, dash, width) = if fail_code.is_some() {
+            ("#b42318", "6 2", "1.8")
+        } else {
+            ("#1e6b52", "4 3", "1.2")
+        };
+        let draw_rect = |out: &mut String, p0: [f64; 2], p1: [f64; 2]| -> Fallible<()> {
+            let rx = p0[0].min(p1[0]);
+            let ry = p0[1].min(p1[1]);
+            let rwidth = (p1[0] - p0[0]).abs();
+            let rheight = (p1[1] - p0[1]).abs();
+            writeln!(
+                out,
+                r##"<rect x="{rx:.3}" y="{ry:.3}" width="{rwidth:.3}" height="{rheight:.3}" fill="none" stroke="{stroke}" stroke-width="{width}" stroke-dasharray="{dash}"/>"##
+            )?;
+            if fail_code.is_some() {
+                writeln!(
+                    out,
+                    r##"<path d="M{rx:.3} {ry:.3}L{x2:.3} {y2:.3}M{x2:.3} {ry:.3}L{rx:.3} {y2:.3}" stroke="#b42318" stroke-width="1.2"/>"##,
+                    x2 = rx + rwidth,
+                    y2 = ry + rheight,
+                )?;
+            }
+            Ok(())
+        };
         if c.face == "top_z_max" {
             let p0 = map_top(
                 c.port_center_mm[0] - rw * 0.5,
@@ -237,14 +366,7 @@ fn inspect(
                 c.port_center_mm[0] + rw * 0.5,
                 c.port_center_mm[1] - rh * 0.5,
             );
-            writeln!(
-                overlay_svg,
-                r##"<rect x="{:.3}" y="{:.3}" width="{:.3}" height="{:.3}" fill="none" stroke="#1e6b52" stroke-width="1.2" stroke-dasharray="4 3"/>"##,
-                p0[0].min(p1[0]),
-                p0[1].min(p1[1]),
-                (p1[0] - p0[0]).abs(),
-                (p1[1] - p0[1]).abs(),
-            )?;
+            draw_rect(&mut overlay_svg, p0, p1)?;
         } else if c.face == "front_x_min" {
             let p0 = map_front(
                 c.port_center_mm[1] - rw * 0.5,
@@ -254,60 +376,74 @@ fn inspect(
                 c.port_center_mm[1] + rw * 0.5,
                 c.port_center_mm[2] - rh * 0.5,
             );
-            writeln!(
-                overlay_svg,
-                r##"<rect x="{:.3}" y="{:.3}" width="{:.3}" height="{:.3}" fill="none" stroke="#1e6b52" stroke-width="1.2" stroke-dasharray="4 3"/>"##,
-                p0[0].min(p1[0]),
-                p0[1].min(p1[1]),
-                (p1[0] - p0[0]).abs(),
-                (p1[1] - p0[1]).abs(),
-            )?;
+            draw_rect(&mut overlay_svg, p0, p1)?;
         }
+        let slack_w = (c.cutout_size_mm[0] - c.required_plug_clearance_mm[0]) * 0.5;
+        let slack_h = (c.cutout_size_mm[1] - c.required_plug_clearance_mm[1]) * 0.5;
+        let (finding_text, failed) = match fail_code {
+            Some(code) => (format!("FAIL ({code})"), true),
+            None => ("Clear (verifier pass)".to_string(), false),
+        };
+        aperture_rows.push(ApertureCardFinding {
+            name: c.name.clone(),
+            face: c.face.clone(),
+            cutout: format!("{:.2} x {:.2}", c.cutout_size_mm[0], c.cutout_size_mm[1]),
+            required_clearance: format!(
+                "{:.2} x {:.2} (slack {:.2}/{:.2})",
+                c.required_plug_clearance_mm[0], c.required_plug_clearance_mm[1], slack_w, slack_h
+            ),
+            provenance: DimensionProvenance::Measured,
+            finding: finding_text,
+            failed,
+        });
     }
     for b in &spec.button_openings {
         let ctr = map_top(b.center_mm[0], b.center_mm[1]);
         let r_in = b.diameter_mm * 0.5 * (std::f64::consts::PI / 32.0).cos() * scale;
+        let fail_code = aperture_failure_code(report, &b.name);
+        let (stroke, dash, width) = if fail_code.is_some() {
+            ("#b42318", "6 2", "1.8")
+        } else {
+            ("#1e6b52", "4 3", "1.2")
+        };
         writeln!(
             overlay_svg,
-            r##"<circle cx="{:.3}" cy="{:.3}" r="{:.3}" fill="none" stroke="#1e6b52" stroke-width="1.2" stroke-dasharray="4 3"/>"##,
+            r##"<circle cx="{:.3}" cy="{:.3}" r="{:.3}" fill="none" stroke="{stroke}" stroke-width="{width}" stroke-dasharray="{dash}"/>"##,
             ctr[0], ctr[1], r_in
         )?;
+        let in_d = b.diameter_mm * (std::f64::consts::PI / 32.0).cos();
+        let (finding_text, failed) = match fail_code {
+            Some(code) => (format!("FAIL ({code})"), true),
+            None => ("Clear (verifier pass)".to_string(), false),
+        };
+        aperture_rows.push(ApertureCardFinding {
+            name: b.name.clone(),
+            face: "top_z_max (round)".to_string(),
+            cutout: format!("D={:.2}", b.diameter_mm),
+            required_clearance: format!("32-gon inradius D={in_d:.3}"),
+            provenance: DimensionProvenance::Inferred,
+            finding: finding_text,
+            failed,
+        });
     }
+
+    let iso_block = if opts.isometric {
+        let iso = project_mesh_isometric(&stl_tris, ISO_PANEL, 12.0)?;
+        let exp = render_exploded_schematic_svg(spec, EXPLODED_PANEL, 14.0)?;
+        Some((iso, exp))
+    } else {
+        None
+    };
 
     let bar_mm = 10.0_f64.powf((110.0 / scale).log10().floor());
     let bar_px = bar_mm * scale;
 
-    // Build clearance finding rows from manifest + verified report
-    let mut rows: Vec<(String, String, String, String, String)> = Vec::new();
-    for c in &spec.connector_cutouts {
-        let slack_w = (c.cutout_size_mm[0] - c.required_plug_clearance_mm[0]) * 0.5;
-        let slack_h = (c.cutout_size_mm[1] - c.required_plug_clearance_mm[1]) * 0.5;
-        rows.push((
-            c.name.clone(),
-            c.face.clone(),
-            format!("{:.2} x {:.2}", c.cutout_size_mm[0], c.cutout_size_mm[1]),
-            format!(
-                "{:.2} x {:.2} (slack {:.2}/{:.2})",
-                c.required_plug_clearance_mm[0], c.required_plug_clearance_mm[1], slack_w, slack_h
-            ),
-            "Clear (verifier pass)".to_string(),
-        ));
-    }
-    for b in &spec.button_openings {
-        let in_d = b.diameter_mm * (std::f64::consts::PI / 32.0).cos();
-        rows.push((
-            b.name.clone(),
-            "top_z_max (round)".to_string(),
-            format!("D={:.2}", b.diameter_mm),
-            format!("32-gon inradius D={in_d:.3}"),
-            "Clear (verifier pass)".to_string(),
-        ));
-    }
-
-    let table_header_y = 438usize;
-    let first_row_y = 466usize;
+    let extra_row_h = if opts.isometric { 268usize } else { 0usize };
+    let section_title_y = 408 + extra_row_h;
+    let table_header_y = 438 + extra_row_h;
+    let first_row_y = 466 + extra_row_h;
     let row_step = 26usize;
-    let rows_end_y = first_row_y + rows.len().max(1) * row_step;
+    let rows_end_y = first_row_y + aperture_rows.len().max(1) * row_step;
     let footer_rule_y = rows_end_y + 12;
     let disclaimer_y = footer_rule_y + 28;
     let first_digest_y = disclaimer_y + 32;
@@ -315,13 +451,30 @@ fn inspect(
 
     let safe_name = xml_escape(&manifest.name);
     let safe_id = xml_escape(&manifest.project_id);
+    let header_status = if is_failed {
+        "VERIFIER FAILED - DO NOT FABRICATE | Physical fit unknown"
+    } else {
+        "Physical fit unknown"
+    };
+    let header_color = if is_failed { "#8b1a10" } else { "#183246" };
+    let findings_heading = if is_failed {
+        "Verifier aperture clearance diagnostics (report.json status=fail)"
+    } else {
+        "Verified aperture clearance findings (from report.json, status=pass)"
+    };
+    let legend_tail = if is_failed {
+        "dashed green = pass  /  crossed red = verifier FAIL"
+    } else {
+        "dashed green = required clearance"
+    };
+
     let mut svg = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw} {vh}" width="{vw}" height="{vh}" preserveAspectRatio="xMidYMid meet" font-family="sans-serif" fill="#183246" font-size="14" role="img" aria-labelledby="title desc">
 <title id="title">{safe_name} | Enclosure STL inspection</title>
 <desc id="desc">Orthographic top, front, and midplane section views from verified enclosure STL at uniform scale, with connector clearance findings and SHA-256 digests. Physical fit unknown.</desc>
 <rect width="{vw}" height="{vh}" fill="#f8fafb"/>
 <text x="36" y="40" font-size="22" font-weight="bold">{safe_name} / Enclosure inspection</text>
-<text x="924" y="38" text-anchor="end" font-weight="bold">Physical fit unknown</text>
+<text x="924" y="38" text-anchor="end" font-weight="bold" fill="{header_color}">{header_status}</text>
 <text x="36" y="60" font-size="13" fill="#466375">Project: {safe_id}  |  Rev {rev}  |  Outer {ow:.2} x {od:.2} x {oh:.2} mm  |  Wall {wall:.2} mm  |  STL {tris} tris (manifold)  |  3MF {mf_summary}</text>
 <path d="M36 72H924 M330 84V330 M630 84V330 M36 338H924" stroke="#acbec6"/>
 <text x="180" y="96" text-anchor="middle" font-weight="bold">01  Top face (XY, Z={max_z:.1})</text>
@@ -344,10 +497,8 @@ fn inspect(
 <g id="clearance-overlays">
 {overlay_svg}</g>
 <path stroke="#183246" stroke-width="2" d="M36 354v10m0 -5h{bar_px:.3}v-5m0 5v5"/>
-<text x="164" y="364">{bar_mm:.3} mm  /  uniform scale ({scale:.3} px/mm) across all three views  /  dashed green = required clearance</text>
+<text x="164" y="364">{bar_mm:.3} mm  /  uniform scale ({scale:.3} px/mm) across all three views  /  {legend_tail}</text>
 <path d="M36 382H924" stroke="#acbec6"/>
-<text x="36" y="408" font-size="15" font-weight="bold">Verified aperture clearance findings (from report.json, status=pass)</text>
-<text x="36" y="{table_header_y}" font-weight="bold">Aperture</text><text x="190" y="{table_header_y}" font-weight="bold">Face</text><text x="355" y="{table_header_y}" font-weight="bold">Cutout (mm)</text><text x="505" y="{table_header_y}" font-weight="bold">Required clearance (mm)</text><text x="765" y="{table_header_y}" font-weight="bold">Report finding</text>
 "##,
         vw = VIEW_WIDTH as usize,
         vh = total_height,
@@ -361,23 +512,51 @@ fn inspect(
         sry_lbl = sec_line_r[1] - 5.0,
     );
 
-    for (i, (name, face, cutout_s, req_s, status)) in rows.iter().enumerate() {
-        let y = first_row_y + i * row_step;
+    if let Some((ref iso, ref exp)) = iso_block {
         writeln!(
             svg,
-            r#"<g transform="translate(0 {y})"><text x="36">{}</text><text x="190">{}</text><text x="355">{}</text><text x="505">{}</text><text x="765">{}</text></g>"#,
-            xml_escape(name),
-            xml_escape(face),
-            xml_escape(cutout_s),
-            xml_escape(req_s),
-            xml_escape(status)
+            r##"<path d="M480 390V642 M36 650H924" stroke="#acbec6"/>
+<text x="254" y="406" text-anchor="middle" font-weight="bold">04  Isometric preview (actual STL, {} visible tris)</text>
+<text x="706" y="406" text-anchor="middle" font-weight="bold">05  Exploded schematic (manifest geometry only)</text>
+<g id="view-isometric">
+{}</g>
+<g id="view-exploded">
+{}</g>
+<text x="254" y="640" text-anchor="middle" font-size="12" fill="#466375">Neutral shaded STL shape reference (uncalibrated)</text>
+<text x="706" y="640" text-anchor="middle" font-size="12" fill="#466375">Schematic stack from manifest bounds; fasteners and assembly fit unknown</text>"##,
+            iso.visible_triangles, iso.svg_markup, exp.svg_markup
+        )?;
+    }
+
+    writeln!(
+        svg,
+        r##"<text x="36" y="{section_title_y}" font-size="15" font-weight="bold">{findings_heading}</text>
+<text x="36" y="{table_header_y}" font-weight="bold">Aperture</text><text x="176" y="{table_header_y}" font-weight="bold">Face</text><text x="320" y="{table_header_y}" font-weight="bold">Cutout (mm)</text><text x="450" y="{table_header_y}" font-weight="bold">Required clearance (mm)</text><text x="678" y="{table_header_y}" font-weight="bold">Source</text><text x="760" y="{table_header_y}" font-weight="bold">Report finding</text>"##
+    )?;
+
+    for (i, row) in aperture_rows.iter().enumerate() {
+        let y = first_row_y + i * row_step;
+        let fill_attr = if row.failed {
+            r##" fill="#8b1a10" font-weight="bold""##
+        } else {
+            ""
+        };
+        writeln!(
+            svg,
+            r#"<g transform="translate(0 {y})"><text x="36">{}</text><text x="176">{}</text><text x="320">{}</text><text x="450">{}</text><text x="678">{}</text><text x="760"{fill_attr}>{}</text></g>"#,
+            xml_escape(&row.name),
+            xml_escape(&row.face),
+            xml_escape(&row.cutout),
+            xml_escape(&row.required_clearance),
+            row.provenance.label(),
+            xml_escape(&row.finding)
         )?;
     }
 
     writeln!(
         svg,
         r##"<path d="M36 {footer_rule_y}H924" stroke="#acbec6"/>
-<text x="36" y="{disclaimer_y}">Physical fit unknown. Verifier-bound STL/3MF wall clearance only; no printed fit, cable bend, or bench QA claimed.</text>"##
+<text x="36" y="{disclaimer_y}">Physical fit unknown. Verifier-bound STL/3MF wall clearance only; Unknown: printed fit, cable bend, fasteners, bench QA.</text>"##
     )?;
 
     for (i, (label, rel, hash)) in digest_rows.iter().enumerate() {
@@ -389,7 +568,35 @@ fn inspect(
         )?;
     }
     svg.push_str("</svg>");
-    Ok(svg)
+
+    let summary = EnclosureCardSummary {
+        project_id: manifest.project_id.clone(),
+        project_revision: manifest.revision,
+        report_status: report.status,
+        isometric_included: opts.isometric,
+        svg_bytes: svg.len(),
+        uniform_scale_px_per_mm: scale,
+        stl_triangles: stl_stats.triangle_count,
+        isometric_visible_triangles: iso_block.as_ref().map(|(i, _)| i.visible_triangles),
+        isometric_fits_panel: iso_block
+            .as_ref()
+            .map(|(i, _)| ISO_PANEL.contains_bounds(i.bounds, 0.05)),
+        exploded_fits_panel: iso_block
+            .as_ref()
+            .map(|(_, e)| EXPLODED_PANEL.contains_bounds(e.bounds, 0.05)),
+        manifest_sha256: manifest_sha,
+        stl_sha256: stl_sha,
+        threemf_sha256: threemf_sha,
+        apertures: aperture_rows,
+        cad_diagnostic_codes: cad_diags,
+        unknown_properties: vec![
+            "physical_fit".into(),
+            "print_tolerance".into(),
+            "cable_bend_radius".into(),
+            "fastener_assembly".into(),
+        ],
+    };
+    Ok((svg, summary))
 }
 
 fn collect_face_tris(
@@ -599,11 +806,7 @@ mod tests {
         fs::write(ws.join("report.json"), serde_json::to_vec(&report)?)?;
 
         let svg = render(&ws)?;
-        assert_eq!(
-            svg,
-            render(&ws)?,
-            "enclosure card must be byte-deterministic"
-        );
+        assert_eq!(svg, render(&ws)?);
         assert!(!svg.contains("NaN"));
         assert!(svg.contains("Physical fit unknown"));
         assert!(svg.contains("01  Top face"));
@@ -616,13 +819,9 @@ mod tests {
 
         for rel in [MANIFEST_FILENAME, "cad/enclosure.stl", "cad/enclosure.3mf"] {
             let bytes = fs::read(ws.join(rel))?;
-            assert!(
-                svg.contains(&sha256_bytes(&bytes)),
-                "missing SHA-256 for {rel}"
-            );
+            assert!(svg.contains(&sha256_bytes(&bytes)));
         }
 
-        // Verify all three orthographic views fit their panels at uniform scale
         let top_b = group_bounds(extract_group_path_d(&svg, "view-top"));
         let front_b = group_bounds(extract_group_path_d(&svg, "view-front"));
         let sec_b = group_bounds(extract_group_path_d(&svg, "view-section"));
@@ -635,11 +834,26 @@ mod tests {
         );
         assert!(sec_b[0] >= 630.0 && sec_b[2] <= 924.0 && sec_b[1] >= 104.0 && sec_b[3] <= 330.0);
 
-        // Top width == Section width (both X = 88 mm), Top height == Front width (both Y = 54 mm),
-        // Front height == Section height (both Z = 32 mm).
         assert!(((top_b[2] - top_b[0]) - (sec_b[2] - sec_b[0])).abs() < 0.05);
         assert!(((top_b[3] - top_b[1]) - (front_b[2] - front_b[0])).abs() < 0.05);
         assert!(((front_b[3] - front_b[1]) - (sec_b[3] - sec_b[1])).abs() < 0.05);
+
+        // Verify opt-in --isometric renders both isometric STL preview and exploded schematic inside panels.
+        let iso_opts = RenderOptions {
+            isometric: true,
+            show_diagnostics: false,
+        };
+        let (iso_svg, summary) = render_with_summary(&ws, iso_opts)?;
+        assert_eq!(iso_svg, render_with_summary(&ws, iso_opts)?.0);
+        assert!(iso_svg.contains("04  Isometric preview"));
+        assert!(iso_svg.contains("05  Exploded schematic"));
+        assert_eq!(summary.isometric_fits_panel, Some(true));
+        assert_eq!(summary.exploded_fits_panel, Some(true));
+        assert!(summary.isometric_visible_triangles.unwrap_or(0) > 20);
+        let iso_b = group_bounds(extract_group_path_d(&iso_svg, "view-isometric"));
+        let exp_b = group_bounds(extract_group_path_d(&iso_svg, "view-exploded"));
+        assert!(ISO_PANEL.contains_bounds(iso_b, 0.05));
+        assert!(EXPLODED_PANEL.contains_bounds(exp_b, 0.05));
         Ok(())
     }
 
@@ -664,6 +878,51 @@ mod tests {
     }
 
     #[test]
+    fn obstructed_port_diagnostic_card_flags_failure_and_refuses_stale_digests() -> Fallible<()> {
+        let dir = ScopedTempDir::new("inspect-enclosure-diag")?;
+        let ws = dir.path().join("ws");
+        copy_dir_all(
+            &repo_root().join("fixtures/fleet-lantern/negatives/obstructed-port"),
+            &ws,
+        );
+        let report = run_check(&ProjectSandbox::new(&ws)?)?;
+        assert_eq!(report.status, CheckStatus::Fail);
+        fs::write(ws.join("report.json"), serde_json::to_vec(&report)?)?;
+
+        // Default strict render refuses failed reports.
+        assert!(render(&ws).is_err());
+
+        // Opt-in --show-diagnostics renders explicit failure card with non-color-only FAIL markers.
+        let diag_opts = RenderOptions {
+            isometric: true,
+            show_diagnostics: true,
+        };
+        let (diag_svg, summary) = render_with_summary(&ws, diag_opts)?;
+        assert!(diag_svg.contains("VERIFIER FAILED - DO NOT FABRICATE"));
+        assert!(diag_svg.contains("FAIL (CAD_PORT_OBSTRUCTED)"));
+        assert_eq!(summary.report_status, CheckStatus::Fail);
+        assert!(
+            summary
+                .apertures
+                .iter()
+                .any(|a| a.name == "USB_C_UART" && a.failed)
+        );
+        assert!(
+            summary
+                .apertures
+                .iter()
+                .any(|a| a.name == "ACK_BUTTON" && !a.failed)
+        );
+
+        // Even --show-diagnostics refuses stale STL digest.
+        let orig_stl = fs::read(ws.join("cad/enclosure.stl"))?;
+        fs::write(ws.join("cad/enclosure.stl"), b"stale")?;
+        assert!(render_with_summary(&ws, diag_opts).is_err());
+        fs::write(ws.join("cad/enclosure.stl"), orig_stl)?;
+        Ok(())
+    }
+
+    #[test]
     fn reject_stale_failed_and_mismatched_evidence() -> Fallible<()> {
         let dir = ScopedTempDir::new("inspect-enclosure-neg")?;
         let ws = dir.path().join("ws");
@@ -676,7 +935,6 @@ mod tests {
         fs::write(ws.join("report.json"), &report_bytes)?;
         assert!(render(&ws).is_ok());
 
-        // 1) Stale manifest, STL, or 3MF must be refused
         for rel in [MANIFEST_FILENAME, "cad/enclosure.stl", "cad/enclosure.3mf"] {
             let p = ws.join(rel);
             let orig = fs::read(&p)?;
@@ -685,7 +943,6 @@ mod tests {
             fs::write(&p, orig)?;
         }
 
-        // 2) Failed report from an obstructed enclosure mesh must be refused
         let manifest: ProjectManifest =
             serde_json::from_slice(&fs::read(ws.join(MANIFEST_FILENAME))?)?;
         let mut shifted = manifest.mechanical.clone();
@@ -700,9 +957,23 @@ mod tests {
         assert_eq!(fail_report.status, CheckStatus::Fail);
         fs::write(ws.join("report.json"), serde_json::to_vec(&fail_report)?)?;
         assert!(render(&ws).is_err(), "failed report must be refused");
+        // In --show-diagnostics mode, shifted OLED_WINDOW is flagged as failed.
+        let (diag_svg, diag_summary) = render_with_summary(
+            &ws,
+            RenderOptions {
+                isometric: false,
+                show_diagnostics: true,
+            },
+        )?;
+        assert!(diag_svg.contains("VERIFIER FAILED - DO NOT FABRICATE"));
+        assert!(
+            diag_summary
+                .apertures
+                .iter()
+                .any(|a| a.name == "OLED_WINDOW" && a.failed)
+        );
         fs::write(ws.join("cad/enclosure.3mf"), orig_3mf)?;
 
-        // 3) Mismatched metadata, status, command, or mesh_stats must be refused
         for mutate in [
             |r: &mut EvidenceReport| r.status = CheckStatus::Warn,
             |r: &mut EvidenceReport| r.status = CheckStatus::Blocked,
@@ -719,7 +990,6 @@ mod tests {
             assert!(render(&ws).is_err());
         }
 
-        // 4) Oversized file exceeds 4 MiB cap
         fs::write(ws.join("report.json"), &report_bytes)?;
         let orig_stl = fs::read(ws.join("cad/enclosure.stl"))?;
         fs::write(

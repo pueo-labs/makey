@@ -8,6 +8,7 @@ pub mod eda;
 pub mod error;
 pub mod estimate;
 pub mod init;
+pub mod inspect_card;
 pub mod ledger;
 pub mod mcp;
 pub mod plan;
