@@ -4,7 +4,7 @@
 //! explicit manifest dimensions. No external CAD renderer, GPU, or network
 //! access is used, and no physical fit or printability claim is asserted.
 
-use crate::cad::Triangle;
+use crate::cad::{Triangle, compute_mesh_stats};
 use crate::schema::MechanicalSpec;
 use serde::Serialize;
 use std::fmt::Write;
@@ -440,4 +440,528 @@ pub fn render_exploded_schematic_svg(
         svg_markup: out,
         bounds,
     })
+}
+
+/// Default overhang angle threshold from vertical (+Z build axis), in degrees.
+pub const DEFAULT_OVERHANG_THRESHOLD_DEG: f64 = 45.0;
+
+/// Downward-facing overhang facet analysis derived directly from STL normals
+/// assuming a +Z build orientation.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OverhangAnalysis {
+    pub threshold_deg: f64,
+    pub elevated_downward_triangles: usize,
+    pub overhang_triangle_count: usize,
+    pub overhang_area_mm2: f64,
+    pub overhang_area_ratio: f64,
+    pub max_overhang_angle_deg: f64,
+    pub provenance: DimensionProvenance,
+    pub note: String,
+}
+
+/// Explicit mass record preventing unverified material or infill assumptions.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MassEstimate {
+    pub grams: Option<f64>,
+    pub material: Option<String>,
+    pub provenance: DimensionProvenance,
+    pub note: String,
+}
+
+impl MassEstimate {
+    #[must_use]
+    pub fn unknown() -> Self {
+        Self {
+            grams: None,
+            material: None,
+            provenance: DimensionProvenance::Unknown,
+            note: "Material density and infill are not bound in CAD artifacts; see opt-in makey preview for filament estimates.".to_string(),
+        }
+    }
+}
+
+/// Truthful geometric metrics computed directly from verified STL triangles.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MeshInspectionMetrics {
+    pub triangle_count: usize,
+    pub bbox_min_mm: [f64; 3],
+    pub bbox_max_mm: [f64; 3],
+    pub bbox_size_mm: [f64; 3],
+    pub signed_volume_mm3: f64,
+    pub signed_volume_cm3: f64,
+    pub surface_area_mm2: f64,
+    pub manifold_edges_ok: bool,
+    pub non_manifold_edge_count: usize,
+    pub overhang: OverhangAnalysis,
+    pub mass: MassEstimate,
+}
+
+/// Computes bounding box, watertight volume, surface area, overhang geometry,
+/// and explicit unknown-mass status directly from verified STL triangles.
+pub fn compute_mesh_inspection_metrics(
+    triangles: &[Triangle],
+    overhang_threshold_deg: f64,
+) -> Result<MeshInspectionMetrics, String> {
+    if triangles.is_empty() {
+        return Err("Cannot compute inspection metrics for an empty mesh".to_string());
+    }
+    if !overhang_threshold_deg.is_finite() || !(0.0..90.0).contains(&overhang_threshold_deg) {
+        return Err(format!(
+            "overhang_threshold_deg {overhang_threshold_deg} must be finite and within [0, 90)"
+        ));
+    }
+    for tri in triangles {
+        for pt in &tri.v {
+            if !pt.iter().all(|c| c.is_finite()) {
+                return Err("Non-finite mesh coordinate during geometry inspection".to_string());
+            }
+        }
+    }
+
+    let stats = compute_mesh_stats(triangles);
+    let min_z = stats.min_mm[2];
+    let mut elevated_downward_triangles = 0usize;
+    let mut overhang_triangle_count = 0usize;
+    let mut overhang_area_mm2 = 0.0f64;
+    let mut max_overhang_angle_deg = 0.0f64;
+
+    for tri in triangles {
+        let e1 = sub3(tri.v[1], tri.v[0]);
+        let e2 = sub3(tri.v[2], tri.v[0]);
+        let cr = cross3(e1, e2);
+        let cr_len = dot3(cr, cr).sqrt();
+        if !cr_len.is_finite() || cr_len < 1e-12 {
+            continue;
+        }
+        // Bottom facets resting on the build plate (z == min_z) are bed-supported.
+        if tri.v.iter().all(|v| (v[2] - min_z).abs() <= 1e-3) {
+            continue;
+        }
+        let nz = cr[2] / cr_len;
+        if nz < -1e-6 {
+            elevated_downward_triangles += 1;
+            // Overhang angle measured from vertical (+Z): 0 deg = vertical wall,
+            // 45 deg = 45-degree slope, 90 deg = horizontal downward-facing ceiling.
+            let angle_deg = (-nz).clamp(0.0, 1.0).asin().to_degrees();
+            if angle_deg > max_overhang_angle_deg {
+                max_overhang_angle_deg = angle_deg;
+            }
+            if angle_deg > overhang_threshold_deg + 1e-6 {
+                overhang_triangle_count += 1;
+                overhang_area_mm2 += 0.5 * cr_len;
+            }
+        }
+    }
+
+    let overhang_area_ratio = if stats.surface_area_mm2 > 0.0 {
+        (overhang_area_mm2 / stats.surface_area_mm2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+
+    Ok(MeshInspectionMetrics {
+        triangle_count: stats.triangle_count,
+        bbox_min_mm: stats.min_mm,
+        bbox_max_mm: stats.max_mm,
+        bbox_size_mm: stats.size_mm,
+        signed_volume_mm3: stats.signed_volume_mm3,
+        signed_volume_cm3: stats.signed_volume_mm3 / 1000.0,
+        surface_area_mm2: stats.surface_area_mm2,
+        manifold_edges_ok: stats.manifold_edges_ok,
+        non_manifold_edge_count: stats.non_manifold_edge_count,
+        overhang: OverhangAnalysis {
+            threshold_deg: overhang_threshold_deg,
+            elevated_downward_triangles,
+            overhang_triangle_count,
+            overhang_area_mm2,
+            overhang_area_ratio,
+            max_overhang_angle_deg,
+            provenance: DimensionProvenance::Inferred,
+            note: "Derived from STL facet normals assuming +Z build orientation; support need depends on slicer orientation and cooling (unknown).".to_string(),
+        },
+        mass: MassEstimate::unknown(),
+    })
+}
+
+/// Measured shell wall thicknesses extracted directly from interior cavity
+/// planes of an axis-aligned hollow enclosure STL.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EnclosureWallMeasurements {
+    pub nominal_wall_mm: f64,
+    pub measured_x_min_wall_mm: Option<f64>,
+    pub measured_x_max_wall_mm: Option<f64>,
+    pub measured_y_min_wall_mm: Option<f64>,
+    pub measured_y_max_wall_mm: Option<f64>,
+    pub measured_z_min_wall_mm: Option<f64>,
+    pub measured_z_max_wall_mm: Option<f64>,
+    pub min_measured_wall_mm: Option<f64>,
+    pub max_wall_deviation_mm: Option<f64>,
+    pub provenance: DimensionProvenance,
+}
+
+/// Inspects inward-facing axis-aligned interior planes in an enclosure STL to
+/// measure wall thicknesses along all six faces without fabricating values for
+/// non-hollow or non-axis-aligned meshes.
+#[must_use]
+pub fn measure_enclosure_walls_from_stl(
+    triangles: &[Triangle],
+    nominal_wall_mm: f64,
+) -> EnclosureWallMeasurements {
+    if triangles.is_empty()
+        || triangles
+            .iter()
+            .any(|t| t.v.iter().any(|p| !p.iter().all(|c| c.is_finite())))
+    {
+        return EnclosureWallMeasurements {
+            nominal_wall_mm,
+            measured_x_min_wall_mm: None,
+            measured_x_max_wall_mm: None,
+            measured_y_min_wall_mm: None,
+            measured_y_max_wall_mm: None,
+            measured_z_min_wall_mm: None,
+            measured_z_max_wall_mm: None,
+            min_measured_wall_mm: None,
+            max_wall_deviation_mm: None,
+            provenance: DimensionProvenance::Unknown,
+        };
+    }
+
+    let stats = compute_mesh_stats(triangles);
+    let min_mm = stats.min_mm;
+    let max_mm = stats.max_mm;
+    let mid = [
+        0.5 * (min_mm[0] + max_mm[0]),
+        0.5 * (min_mm[1] + max_mm[1]),
+        0.5 * (min_mm[2] + max_mm[2]),
+    ];
+
+    let mut inner_low: [Option<f64>; 3] = [None; 3];
+    let mut inner_high: [Option<f64>; 3] = [None; 3];
+
+    for tri in triangles {
+        let e1 = sub3(tri.v[1], tri.v[0]);
+        let e2 = sub3(tri.v[2], tri.v[0]);
+        let Some(n) = normalize3(cross3(e1, e2)) else {
+            continue;
+        };
+        for axis in 0..3 {
+            let v0 = tri.v[0][axis];
+            if (tri.v[1][axis] - v0).abs() > 1e-3 || (tri.v[2][axis] - v0).abs() > 1e-3 {
+                continue;
+            }
+            if n[axis] > 0.999 && v0 > min_mm[axis] + 1e-3 && v0 < mid[axis] {
+                inner_low[axis] = Some(match inner_low[axis] {
+                    Some(prev) => prev.min(v0),
+                    None => v0,
+                });
+            } else if n[axis] < -0.999 && v0 < max_mm[axis] - 1e-3 && v0 > mid[axis] {
+                inner_high[axis] = Some(match inner_high[axis] {
+                    Some(prev) => prev.max(v0),
+                    None => v0,
+                });
+            }
+        }
+    }
+
+    let measured = [
+        inner_low[0].map(|x| x - min_mm[0]),
+        inner_high[0].map(|x| max_mm[0] - x),
+        inner_low[1].map(|y| y - min_mm[1]),
+        inner_high[1].map(|y| max_mm[1] - y),
+        inner_low[2].map(|z| z - min_mm[2]),
+        inner_high[2].map(|z| max_mm[2] - z),
+    ];
+    let present: Vec<f64> = measured.into_iter().flatten().collect();
+    let min_measured_wall_mm = present.iter().copied().reduce(f64::min);
+    let max_wall_deviation_mm = present
+        .iter()
+        .map(|w| (w - nominal_wall_mm).abs())
+        .reduce(f64::max);
+    let provenance = match present.len() {
+        6 => DimensionProvenance::Measured,
+        0 => DimensionProvenance::Unknown,
+        _ => DimensionProvenance::Inferred,
+    };
+
+    EnclosureWallMeasurements {
+        nominal_wall_mm,
+        measured_x_min_wall_mm: measured[0],
+        measured_x_max_wall_mm: measured[1],
+        measured_y_min_wall_mm: measured[2],
+        measured_y_max_wall_mm: measured[3],
+        measured_z_min_wall_mm: measured[4],
+        measured_z_max_wall_mm: measured[5],
+        min_measured_wall_mm,
+        max_wall_deviation_mm,
+        provenance,
+    }
+}
+
+/// Key-value metric row for companion Markdown and offline HTML inspection cards.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CardKeyValue {
+    pub label: String,
+    pub value: String,
+    pub provenance: DimensionProvenance,
+}
+
+/// Structured table section for companion Markdown and offline HTML inspection cards.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CardTable {
+    pub title: String,
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
+/// Bound artifact digest row embedded in companion inspection cards.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CardDigest {
+    pub label: String,
+    pub path: String,
+    pub sha256: String,
+}
+
+/// Shared structured representation for offline Markdown and self-contained HTML
+/// companion inspection cards.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CardDocument {
+    pub title: String,
+    pub subtitle: String,
+    pub status_banner: String,
+    pub is_failure: bool,
+    pub summary_items: Vec<CardKeyValue>,
+    pub tables: Vec<CardTable>,
+    pub diagnostics: Vec<String>,
+    pub unknown_claims: Vec<String>,
+    pub digests: Vec<CardDigest>,
+}
+
+fn md_escape_cell(input: &str) -> String {
+    input.replace('|', "\\|").replace(['\r', '\n'], " ")
+}
+
+/// Renders a deterministic, plain-ASCII GitHub-Flavored Markdown companion
+/// inspection card bound to verified digests and provenance labels.
+#[must_use]
+pub fn render_markdown_card(doc: &CardDocument) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "# {}", doc.title);
+    let _ = writeln!(out);
+    let _ = writeln!(out, "> **Status:** {}", doc.status_banner);
+    if !doc.subtitle.is_empty() {
+        let _ = writeln!(out, "> {}", doc.subtitle);
+    }
+    let _ = writeln!(out);
+
+    if !doc.summary_items.is_empty() {
+        let _ = writeln!(out, "## Geometry, Tolerances & Measurements");
+        let _ = writeln!(out);
+        let _ = writeln!(out, "| Metric | Value | Provenance |");
+        let _ = writeln!(out, "|---|---|---|");
+        for item in &doc.summary_items {
+            let _ = writeln!(
+                out,
+                "| {} | {} | {} |",
+                md_escape_cell(&item.label),
+                md_escape_cell(&item.value),
+                item.provenance.label()
+            );
+        }
+        let _ = writeln!(out);
+    }
+
+    for table in &doc.tables {
+        let _ = writeln!(out, "## {}", table.title);
+        let _ = writeln!(out);
+        if !table.headers.is_empty() {
+            let _ = write!(out, "|");
+            for h in &table.headers {
+                let _ = write!(out, " {} |", md_escape_cell(h));
+            }
+            let _ = writeln!(out);
+            let _ = write!(out, "|");
+            for _ in &table.headers {
+                let _ = write!(out, "---|");
+            }
+            let _ = writeln!(out);
+            for row in &table.rows {
+                let _ = write!(out, "|");
+                for cell in row {
+                    let _ = write!(out, " {} |", md_escape_cell(cell));
+                }
+                let _ = writeln!(out);
+            }
+            let _ = writeln!(out);
+        }
+    }
+
+    if !doc.diagnostics.is_empty() {
+        let _ = writeln!(out, "## Verifier Diagnostics");
+        let _ = writeln!(out);
+        for d in &doc.diagnostics {
+            let _ = writeln!(out, "- {d}");
+        }
+        let _ = writeln!(out);
+    }
+
+    if !doc.unknown_claims.is_empty() {
+        let _ = writeln!(out, "## Unknown / Not Certified");
+        let _ = writeln!(out);
+        for u in &doc.unknown_claims {
+            let _ = writeln!(out, "- {u}");
+        }
+        let _ = writeln!(out);
+    }
+
+    if !doc.digests.is_empty() {
+        let _ = writeln!(out, "## Verified Source Digests (SHA-256)");
+        let _ = writeln!(out);
+        let _ = writeln!(out, "| Artifact | Path | SHA-256 |");
+        let _ = writeln!(out, "|---|---|---|");
+        for d in &doc.digests {
+            let _ = writeln!(
+                out,
+                "| {} | `{}` | `{}` |",
+                md_escape_cell(&d.label),
+                md_escape_cell(&d.path),
+                md_escape_cell(&d.sha256)
+            );
+        }
+    }
+
+    out
+}
+
+/// Renders a deterministic, 100% self-contained offline HTML5 companion
+/// inspection card embedding the verified SVG drawing alongside structured
+/// measurement tables and SHA-256 artifact digests. Requires no network access,
+/// no JavaScript, and no GPU/WebGL renderer.
+#[must_use]
+pub fn render_html_card(doc: &CardDocument, embedded_svg: &str) -> String {
+    let title = xml_escape(&doc.title);
+    let subtitle = xml_escape(&doc.subtitle);
+    let banner = xml_escape(&doc.status_banner);
+    let banner_class = if doc.is_failure {
+        "banner fail"
+    } else {
+        "banner ok"
+    };
+    let safe_svg = if embedded_svg.trim_start().starts_with("<svg")
+        && embedded_svg.trim_end().ends_with("</svg>")
+    {
+        embedded_svg
+    } else {
+        ""
+    };
+
+    let mut out = format!(
+        r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+body {{ font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 24px; background: #f3f6f8; color: #183246; line-height: 1.45; }}
+main {{ max-width: 1280px; margin: 0 auto; background: #f8fafb; border: 1px solid #acbec6; padding: 24px; }}
+h1 {{ margin: 0 0 8px 0; font-size: 24px; }}
+h2 {{ margin: 24px 0 10px 0; font-size: 17px; border-bottom: 1px solid #acbec6; padding-bottom: 4px; }}
+.subtitle {{ margin: 0 0 14px 0; color: #466375; font-size: 14px; }}
+.banner {{ padding: 10px 14px; margin: 0 0 18px 0; font-weight: 700; font-size: 14px; border: 1px solid #acbec6; }}
+.banner.ok {{ background: #e8f1f4; color: #183246; }}
+.banner.fail {{ background: #fdeceb; color: #8b1a10; border: 2px dashed #b42318; }}
+figure {{ margin: 0 0 20px 0; padding: 10px; background: #ffffff; border: 1px solid #d2dde2; overflow-x: auto; }}
+figure svg {{ display: block; max-width: 100%; height: auto; margin: 0 auto; }}
+table {{ width: 100%; border-collapse: collapse; margin: 0 0 16px 0; font-size: 13px; background: #ffffff; }}
+th, td {{ border: 1px solid #cfdbe0; padding: 6px 10px; text-align: left; vertical-align: top; }}
+th {{ background: #e8f1f4; font-weight: 700; }}
+code {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; }}
+ul {{ margin: 6px 0 14px 20px; padding: 0; font-size: 13px; }}
+.prov {{ font-weight: 600; }}
+</style>
+</head>
+<body>
+<main>
+<h1>{title}</h1>
+<p class="subtitle">{subtitle}</p>
+<div class="{banner_class}">{banner}</div>
+"##
+    );
+
+    if !safe_svg.is_empty() {
+        let _ = writeln!(out, "<figure>\n{safe_svg}\n</figure>");
+    }
+
+    if !doc.summary_items.is_empty() {
+        let _ = writeln!(
+            out,
+            "<h2>Geometry, Tolerances &amp; Measurements</h2>\n<table>\n<thead><tr><th>Metric</th><th>Value</th><th>Provenance</th></tr></thead>\n<tbody>"
+        );
+        for item in &doc.summary_items {
+            let _ = writeln!(
+                out,
+                "<tr><td>{}</td><td>{}</td><td class=\"prov\">{}</td></tr>",
+                xml_escape(&item.label),
+                xml_escape(&item.value),
+                item.provenance.label()
+            );
+        }
+        let _ = writeln!(out, "</tbody>\n</table>");
+    }
+
+    for table in &doc.tables {
+        let _ = writeln!(out, "<h2>{}</h2>\n<table>", xml_escape(&table.title));
+        if !table.headers.is_empty() {
+            let _ = write!(out, "<thead><tr>");
+            for h in &table.headers {
+                let _ = write!(out, "<th>{}</th>", xml_escape(h));
+            }
+            let _ = writeln!(out, "</tr></thead>\n<tbody>");
+            for row in &table.rows {
+                let _ = write!(out, "<tr>");
+                for cell in row {
+                    let _ = write!(out, "<td>{}</td>", xml_escape(cell));
+                }
+                let _ = writeln!(out, "</tr>");
+            }
+            let _ = writeln!(out, "</tbody>");
+        }
+        let _ = writeln!(out, "</table>");
+    }
+
+    if !doc.diagnostics.is_empty() {
+        let _ = writeln!(out, "<h2>Verifier Diagnostics</h2>\n<ul>");
+        for d in &doc.diagnostics {
+            let _ = writeln!(out, "<li>{}</li>", xml_escape(d));
+        }
+        let _ = writeln!(out, "</ul>");
+    }
+
+    if !doc.unknown_claims.is_empty() {
+        let _ = writeln!(out, "<h2>Unknown / Not Certified</h2>\n<ul>");
+        for u in &doc.unknown_claims {
+            let _ = writeln!(out, "<li>{}</li>", xml_escape(u));
+        }
+        let _ = writeln!(out, "</ul>");
+    }
+
+    if !doc.digests.is_empty() {
+        let _ = writeln!(
+            out,
+            "<h2>Verified Source Digests (SHA-256)</h2>\n<table>\n<thead><tr><th>Artifact</th><th>Path</th><th>SHA-256</th></tr></thead>\n<tbody>"
+        );
+        for d in &doc.digests {
+            let _ = writeln!(
+                out,
+                "<tr><td>{}</td><td><code>{}</code></td><td><code>{}</code></td></tr>",
+                xml_escape(&d.label),
+                xml_escape(&d.path),
+                xml_escape(&d.sha256)
+            );
+        }
+        let _ = writeln!(out, "</tbody>\n</table>");
+    }
+
+    out.push_str("</main>\n</body>\n</html>\n");
+    out
 }

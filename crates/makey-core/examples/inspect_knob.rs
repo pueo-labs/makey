@@ -2,7 +2,11 @@
 //! No CAD executables, geometry changes or fit decisions.
 use makey_core::{
     cad::{format_ascii_stl, parse_stl_bytes},
-    inspect_card::{DimensionProvenance, PanelRect, project_mesh_isometric, xml_escape},
+    inspect_card::{
+        CardDigest, CardDocument, CardKeyValue, CardTable, DEFAULT_OVERHANG_THRESHOLD_DEG,
+        DimensionProvenance, MeshInspectionMetrics, PanelRect, compute_mesh_inspection_metrics,
+        project_mesh_isometric, render_html_card, render_markdown_card, xml_escape,
+    },
     reconstruct::{CapturePackage, build_cylindrical_knob_mesh},
     sandbox::ProjectSandbox,
     schema::{CheckStatus, EvidenceReport, SCHEMA_VERSION, sha256_bytes},
@@ -32,6 +36,15 @@ const ISO_PANEL: PanelRect = PanelRect {
 struct RenderOptions {
     isometric: bool,
     show_diagnostics: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OutputFormat {
+    Svg,
+    Json,
+    Markdown,
+    Html,
+    Compare,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -67,6 +80,24 @@ struct KnobFeatureSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
+struct KnobTolerances {
+    print_fdm_mm: f64,
+    cnc_mm: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct KnobMatingSummary {
+    mating_feature: String,
+    shaft_diameter_mm: f64,
+    shaft_depth_mm: f64,
+    required_clearance_mm: f64,
+    stl_diametral_clearance_mm: Option<f64>,
+    stl_depth_margin_mm: Option<f64>,
+    meets_required_diametral_clearance: Option<bool>,
+    provenance: DimensionProvenance,
+}
+
+#[derive(Debug, Clone, Serialize)]
 struct KnobCardSummary {
     object_name: String,
     report_status: CheckStatus,
@@ -75,11 +106,18 @@ struct KnobCardSummary {
     uniform_scale_px_per_mm: Option<f64>,
     isometric_visible_triangles: Option<usize>,
     isometric_fits_panel: Option<bool>,
+    radial_wall_mm: Option<f64>,
+    top_cap_mm: Option<f64>,
+    min_wall_mm: Option<f64>,
+    tolerances_mm: KnobTolerances,
+    mating_clearance: Option<KnobMatingSummary>,
+    geometry: Option<MeshInspectionMetrics>,
     capture_sha256: String,
     table_sha256: Option<String>,
     stl_sha256: Option<String>,
     features: Vec<KnobFeatureSummary>,
     diagnostic_codes: Vec<String>,
+    diagnostic_messages: Vec<String>,
     unknown_properties: Vec<String>,
 }
 
@@ -87,18 +125,29 @@ fn main() -> Fallible<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
         return Err(
-            "Usage: inspect_knob [--compare | --json] [--isometric] [--show-diagnostics] <dir>"
+            "Usage: inspect_knob [--compare | --json | --markdown | --html] [--isometric] [--show-diagnostics] <dir>"
                 .into(),
         );
     }
-    let mut compare_mode = false;
-    let mut json_mode = false;
+    let mut format: Option<OutputFormat> = None;
+    let mut set_format = |next: OutputFormat| -> Fallible<()> {
+        if format.is_some() {
+            return Err(
+                "Specify at most one output format (--compare, --json, --markdown, or --html)"
+                    .into(),
+            );
+        }
+        format = Some(next);
+        Ok(())
+    };
     let mut opts = RenderOptions::default();
     let mut root: Option<String> = None;
     for arg in args {
         match arg.as_str() {
-            "--compare" => compare_mode = true,
-            "--json" => json_mode = true,
+            "--compare" => set_format(OutputFormat::Compare)?,
+            "--json" => set_format(OutputFormat::Json)?,
+            "--markdown" => set_format(OutputFormat::Markdown)?,
+            "--html" => set_format(OutputFormat::Html)?,
             "--isometric" => opts.isometric = true,
             "--show-diagnostics" => opts.show_diagnostics = true,
             flag if flag.starts_with('-') => {
@@ -114,15 +163,27 @@ fn main() -> Fallible<()> {
     }
     let root_str = root.ok_or("Supply a fixture directory")?;
     let root_path = Path::new(&root_str);
-    if compare_mode {
-        let summary = compare_dir(root_path)?;
-        println!("{}", serde_json::to_string_pretty(&summary)?);
-    } else if json_mode {
-        let (_, summary) = render_with_summary(root_path, opts)?;
-        println!("{}", serde_json::to_string_pretty(&summary)?);
-    } else {
-        let (svg, _) = render_with_summary(root_path, opts)?;
-        println!("{svg}");
+    match format.unwrap_or(OutputFormat::Svg) {
+        OutputFormat::Compare => {
+            let summary = compare_dir(root_path)?;
+            println!("{}", serde_json::to_string_pretty(&summary)?);
+        }
+        OutputFormat::Json => {
+            let (_, summary) = render_with_summary(root_path, opts)?;
+            println!("{}", serde_json::to_string_pretty(&summary)?);
+        }
+        OutputFormat::Markdown => {
+            let (_, summary) = render_with_summary(root_path, opts)?;
+            print!("{}", render_markdown_card(&build_knob_document(&summary)));
+        }
+        OutputFormat::Html => {
+            let (svg, summary) = render_with_summary(root_path, opts)?;
+            print!("{}", render_html_card(&build_knob_document(&summary), &svg));
+        }
+        OutputFormat::Svg => {
+            let (svg, _) = render_with_summary(root_path, opts)?;
+            println!("{svg}");
+        }
     }
     Ok(())
 }
@@ -252,6 +313,21 @@ fn inspect_blocked_fallback(
 <text x="36" y="582" font-family="monospace" font-size="13">Capture SHA-256  {capture_sha}</text>
 </svg>"##
     )?;
+    let diag_messages: Vec<String> = report
+        .diagnostics
+        .iter()
+        .map(|d| format!("[{}] {}", d.code, d.message))
+        .collect();
+    let mating_clearance = capture.mating_part.as_ref().map(|mp| KnobMatingSummary {
+        mating_feature: mp.mating_feature.clone(),
+        shaft_diameter_mm: mp.shaft_diameter_mm,
+        shaft_depth_mm: mp.shaft_depth_mm,
+        required_clearance_mm: mp.required_clearance_mm,
+        stl_diametral_clearance_mm: None,
+        stl_depth_margin_mm: None,
+        meets_required_diametral_clearance: None,
+        provenance: DimensionProvenance::Unknown,
+    });
     let summary = KnobCardSummary {
         object_name: capture.object_name,
         report_status: report.status,
@@ -260,14 +336,25 @@ fn inspect_blocked_fallback(
         uniform_scale_px_per_mm: None,
         isometric_visible_triangles: None,
         isometric_fits_panel: None,
+        radial_wall_mm: None,
+        top_cap_mm: None,
+        min_wall_mm: None,
+        tolerances_mm: KnobTolerances {
+            print_fdm_mm: capture.machine_profiles.print_fdm_mm,
+            cnc_mm: capture.machine_profiles.cnc_mm,
+        },
+        mating_clearance,
+        geometry: None,
         capture_sha256: capture_sha,
         table_sha256: None,
         stl_sha256: None,
         features,
         diagnostic_codes: diag_codes,
+        diagnostic_messages: diag_messages,
         unknown_properties: vec![
             "physical_fit".into(),
             "material".into(),
+            "mass".into(),
             "photo_registration".into(),
             "print_tolerance".into(),
         ],
@@ -585,6 +672,25 @@ fn inspect_with_options(
     let ceiling = bottom - depth * scale;
     let length = 10.0_f64.powf((110.0 / scale).log10().floor());
 
+    let geom = compute_mesh_inspection_metrics(&triangles, DEFAULT_OVERHANG_THRESHOLD_DEG)?;
+    let radial_wall_mm = (diameter - bore) * 0.5;
+    let top_cap_mm = height - depth;
+    let min_wall_mm = radial_wall_mm.min(top_cap_mm);
+    let mating_clearance = capture.mating_part.as_ref().map(|mp| {
+        let diam_clr = bore - mp.shaft_diameter_mm;
+        let depth_margin = depth - mp.shaft_depth_mm;
+        KnobMatingSummary {
+            mating_feature: mp.mating_feature.clone(),
+            shaft_diameter_mm: mp.shaft_diameter_mm,
+            shaft_depth_mm: mp.shaft_depth_mm,
+            required_clearance_mm: mp.required_clearance_mm,
+            stl_diametral_clearance_mm: Some(diam_clr),
+            stl_depth_margin_mm: Some(depth_margin),
+            meets_required_diametral_clearance: Some(diam_clr + 1e-6 >= mp.required_clearance_mm),
+            provenance: DimensionProvenance::Inferred,
+        }
+    });
+
     let iso_proj = if opts.isometric {
         Some(project_mesh_isometric(&triangles, ISO_PANEL, 12.0)?)
     } else {
@@ -592,6 +698,7 @@ fn inspect_with_options(
     };
 
     let card_w = if opts.isometric { 1240 } else { 880 };
+    let card_h = 804;
     let right_x = card_w - 36;
     let panel_dividers = if opts.isometric {
         format!("M36 60H{right_x} M440 78V368 M844 78V368 M36 378H{right_x}")
@@ -600,10 +707,10 @@ fn inspect_with_options(
     };
 
     let mut svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {card_w} 740" width="{card_w}" height="740" preserveAspectRatio="xMidYMid meet" font-family="sans-serif" fill="#183246" font-size="16" role="img" aria-labelledby="title desc">
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {card_w} {card_h}" width="{card_w}" height="{card_h}" preserveAspectRatio="xMidYMid meet" font-family="sans-serif" fill="#183246" font-size="16" role="img" aria-labelledby="title desc">
 <title id="title">Organizer knob | STL inspection</title>
 <desc id="desc">Bottom outline and axial section in millimetres. Measured and emitted values listed below. Physical fit unknown.</desc>
-<rect width="{card_w}" height="740" fill="#f8fafb"/>
+<rect width="{card_w}" height="{card_h}" fill="#f8fafb"/>
 <text x="36" y="42" font-size="24" font-weight="bold">Organizer knob / STL inspection</text>
 <text x="{right_x}" y="40" text-anchor="end">Physical fit unknown</text>
 <path d="{panel_dividers}" stroke="#acbec6"/>
@@ -682,13 +789,29 @@ fn inspect_with_options(
     }
     writeln!(
         svg,
-        r##"<path d="M36 576H{right_x}" stroke="#acbec6"/><text x="36" y="605">Compared at four decimal places. Unknown: physical fit, material, photo registration, print tolerance.</text>"##
+        r##"<path d="M36 576H{right_x}" stroke="#acbec6"/>
+<text x="36" y="601" font-size="13" fill="#466375">STL bbox {bx:.2} x {by:.2} x {bz:.2} mm | Vol {vol:.1} mm3 ({vol_cm3:.2} cm3) | Area {area:.1} mm2 | Wall rad {rad:.2} / cap {cap:.2} mm</text>
+<text x="36" y="623" font-size="13" fill="#466375">Overhang &gt;45 deg (+Z): {ov_n} tris ({ov_a:.1} mm2, max {ov_max:.1} deg) | Tol: FDM {fdm:.2} / CNC {cnc:.2} mm | Mass: Unknown</text>
+<text x="36" y="655">Compared at four decimal places. Unknown: physical fit, material, photo registration, print tolerance.</text>"##,
+        bx = geom.bbox_size_mm[0],
+        by = geom.bbox_size_mm[1],
+        bz = geom.bbox_size_mm[2],
+        vol = geom.signed_volume_mm3,
+        vol_cm3 = geom.signed_volume_cm3,
+        area = geom.surface_area_mm2,
+        rad = radial_wall_mm,
+        cap = top_cap_mm,
+        ov_n = geom.overhang.overhang_triangle_count,
+        ov_a = geom.overhang.overhang_area_mm2,
+        ov_max = geom.overhang.max_overhang_angle_deg,
+        fdm = capture.machine_profiles.print_fdm_mm,
+        cnc = capture.machine_profiles.cnc_mm,
     )?;
     for (i, hash) in hashes.iter().enumerate() {
         writeln!(
             svg,
             r#"<text x="36" y="{}" font-family="monospace" font-size="13">{} SHA-256  {hash}</text>"#,
-            640 + 27 * i,
+            692 + 27 * i,
             ["Capture", "Table  ", "STL    "][i]
         )?;
     }
@@ -697,6 +820,11 @@ fn inspect_with_options(
     let iso_fits = iso_proj
         .as_ref()
         .map(|p| ISO_PANEL.contains_bounds(p.bounds, 0.05));
+    let diag_messages: Vec<String> = report
+        .diagnostics
+        .iter()
+        .map(|d| format!("[{}] {}", d.code, d.message))
+        .collect();
     let summary = KnobCardSummary {
         object_name: capture.object_name,
         report_status: report.status,
@@ -705,19 +833,227 @@ fn inspect_with_options(
         uniform_scale_px_per_mm: Some(scale),
         isometric_visible_triangles: iso_proj.as_ref().map(|p| p.visible_triangles),
         isometric_fits_panel: iso_fits,
+        radial_wall_mm: Some(radial_wall_mm),
+        top_cap_mm: Some(top_cap_mm),
+        min_wall_mm: Some(min_wall_mm),
+        tolerances_mm: KnobTolerances {
+            print_fdm_mm: capture.machine_profiles.print_fdm_mm,
+            cnc_mm: capture.machine_profiles.cnc_mm,
+        },
+        mating_clearance,
+        geometry: Some(geom),
         capture_sha256: hashes[0].clone(),
         table_sha256: Some(hashes[1].clone()),
         stl_sha256: Some(hashes[2].clone()),
         features: feature_summaries,
         diagnostic_codes: report.diagnostics.iter().map(|d| d.code.clone()).collect(),
+        diagnostic_messages: diag_messages,
         unknown_properties: vec![
             "physical_fit".into(),
             "material".into(),
+            "mass".into(),
             "photo_registration".into(),
             "print_tolerance".into(),
         ],
     };
     Ok((svg, summary))
+}
+
+fn build_knob_document(summary: &KnobCardSummary) -> CardDocument {
+    let is_failure = summary.report_status != CheckStatus::Pass;
+    let status_banner = if is_failure {
+        format!(
+            "NO GEOMETRY EMITTED / VERIFIER {:?} | Physical fit unknown",
+            summary.report_status
+        )
+    } else {
+        "Verifier status: Pass | Physical fit unknown".to_string()
+    };
+    let subtitle = format!(
+        "Object: {} | Orthographic uniform scale: {} | Isometric: {}",
+        summary.object_name,
+        summary
+            .uniform_scale_px_per_mm
+            .map(|s| format!("{s:.3} px/mm"))
+            .unwrap_or_else(|| "none".to_string()),
+        if summary.isometric_included {
+            "included"
+        } else {
+            "omitted"
+        }
+    );
+
+    let mut summary_items = Vec::new();
+    if let Some(ref g) = summary.geometry {
+        summary_items.push(CardKeyValue {
+            label: "STL bounding box (X x Y x Z)".to_string(),
+            value: format!(
+                "{:.4} x {:.4} x {:.4} mm (min [{:.3}, {:.3}, {:.3}], max [{:.3}, {:.3}, {:.3}])",
+                g.bbox_size_mm[0],
+                g.bbox_size_mm[1],
+                g.bbox_size_mm[2],
+                g.bbox_min_mm[0],
+                g.bbox_min_mm[1],
+                g.bbox_min_mm[2],
+                g.bbox_max_mm[0],
+                g.bbox_max_mm[1],
+                g.bbox_max_mm[2],
+            ),
+            provenance: DimensionProvenance::Measured,
+        });
+        summary_items.push(CardKeyValue {
+            label: "Signed mesh volume".to_string(),
+            value: format!(
+                "{:.2} mm3 ({:.3} cm3), watertight={}",
+                g.signed_volume_mm3, g.signed_volume_cm3, g.manifold_edges_ok
+            ),
+            provenance: DimensionProvenance::Inferred,
+        });
+        summary_items.push(CardKeyValue {
+            label: "Mesh surface area".to_string(),
+            value: format!("{:.2} mm2 ({} tris)", g.surface_area_mm2, g.triangle_count),
+            provenance: DimensionProvenance::Inferred,
+        });
+        if let (Some(rad), Some(cap), Some(min_w)) = (
+            summary.radial_wall_mm,
+            summary.top_cap_mm,
+            summary.min_wall_mm,
+        ) {
+            summary_items.push(CardKeyValue {
+                label: "Wall & cap thickness (STL)".to_string(),
+                value: format!("radial {rad:.4} mm, top cap {cap:.4} mm, min {min_w:.4} mm"),
+                provenance: DimensionProvenance::Measured,
+            });
+        }
+        summary_items.push(CardKeyValue {
+            label: format!(
+                "Overhang facets > {:.0} deg (+Z build axis)",
+                g.overhang.threshold_deg
+            ),
+            value: format!(
+                "{} tris, {:.2} mm2 ({:.1}% of area), max {:.1} deg",
+                g.overhang.overhang_triangle_count,
+                g.overhang.overhang_area_mm2,
+                g.overhang.overhang_area_ratio * 100.0,
+                g.overhang.max_overhang_angle_deg
+            ),
+            provenance: g.overhang.provenance,
+        });
+        summary_items.push(CardKeyValue {
+            label: "Part mass".to_string(),
+            value: format!("Unknown ({})", g.mass.note),
+            provenance: g.mass.provenance,
+        });
+    } else {
+        summary_items.push(CardKeyValue {
+            label: "STL geometry".to_string(),
+            value: "None emitted (blocked or failed reconstruction)".to_string(),
+            provenance: DimensionProvenance::Unknown,
+        });
+        summary_items.push(CardKeyValue {
+            label: "Part mass".to_string(),
+            value: "Unknown (no emitted mesh or bound material density)".to_string(),
+            provenance: DimensionProvenance::Unknown,
+        });
+    }
+    summary_items.push(CardKeyValue {
+        label: "Declared machine tolerances".to_string(),
+        value: format!(
+            "FDM +/-{:.2} mm, CNC +/-{:.2} mm",
+            summary.tolerances_mm.print_fdm_mm, summary.tolerances_mm.cnc_mm
+        ),
+        provenance: DimensionProvenance::Measured,
+    });
+    if let Some(ref m) = summary.mating_clearance {
+        let clr_str = match (
+            m.stl_diametral_clearance_mm,
+            m.stl_depth_margin_mm,
+            m.meets_required_diametral_clearance,
+        ) {
+            (Some(dc), Some(dm), Some(ok)) => format!(
+                "{} (shaft D={:.2} mm x {:.2} mm, req clearance {:.2} mm -> STL diametral {dc:.4} mm, depth margin {dm:.4} mm, meets_req={ok})",
+                m.mating_feature, m.shaft_diameter_mm, m.shaft_depth_mm, m.required_clearance_mm
+            ),
+            _ => format!(
+                "{} (shaft D={:.2} mm x {:.2} mm, req clearance {:.2} mm -> STL unknown)",
+                m.mating_feature, m.shaft_diameter_mm, m.shaft_depth_mm, m.required_clearance_mm
+            ),
+        };
+        summary_items.push(CardKeyValue {
+            label: "Mating shaft clearance".to_string(),
+            value: clr_str,
+            provenance: m.provenance,
+        });
+    }
+
+    let feature_rows: Vec<Vec<String>> = summary
+        .features
+        .iter()
+        .map(|f| {
+            let meas = match (f.measured_mm, f.uncertainty_mm) {
+                (Some(v), Some(u)) => format!("{v:.4} +/- {u:.4}"),
+                _ => "Unknown".to_string(),
+            };
+            let stl = f
+                .stl_mm
+                .map(|v| format!("{v:.4}"))
+                .unwrap_or_else(|| "None".to_string());
+            vec![
+                f.label.clone(),
+                meas,
+                stl,
+                f.provenance.label().to_string(),
+                f.status.clone(),
+            ]
+        })
+        .collect();
+
+    let mut digests = vec![CardDigest {
+        label: "Capture".to_string(),
+        path: CAPTURE.to_string(),
+        sha256: summary.capture_sha256.clone(),
+    }];
+    if let Some(ref h) = summary.table_sha256 {
+        digests.push(CardDigest {
+            label: "Dimension table".to_string(),
+            path: TABLE.to_string(),
+            sha256: h.clone(),
+        });
+    }
+    if let Some(ref h) = summary.stl_sha256 {
+        digests.push(CardDigest {
+            label: "STL mesh".to_string(),
+            path: STL.to_string(),
+            sha256: h.clone(),
+        });
+    }
+
+    CardDocument {
+        title: format!("{} - CAD Inspection Card", summary.object_name),
+        subtitle,
+        status_banner,
+        is_failure,
+        summary_items,
+        tables: vec![CardTable {
+            title: "Measured vs Emitted STL Dimensions (mm)".to_string(),
+            headers: vec![
+                "Feature".to_string(),
+                "Measured +/- Uncertainty (mm)".to_string(),
+                "STL (mm)".to_string(),
+                "Provenance".to_string(),
+                "Comparison".to_string(),
+            ],
+            rows: feature_rows,
+        }],
+        diagnostics: summary.diagnostic_messages.clone(),
+        unknown_claims: vec![
+            "Physical fit is unknown until test-printed and bench-checked.".to_string(),
+            "Material, infill density, and printed part mass are unknown (not bound in CAD artifacts).".to_string(),
+            "Photo camera registration is unknown (no calibrated extrinsics).".to_string(),
+            "Actual printer tolerance, shrinkage, and overhang support behavior are unknown.".to_string(),
+        ],
+        digests,
+    }
 }
 
 #[cfg(test)]
@@ -1013,5 +1349,86 @@ mod tests {
         assert!(trial(dims, |_, _, m, _| m.push(32)).is_err());
         assert!(trial(dims, |_, t, _, _| t["rows"][0]["nominal_mm"] = json!(9.)).is_err());
         assert!(trial(dims, |_, _, _, r| r.status = CheckStatus::Fail).is_err());
+    }
+
+    #[test]
+    fn knob_geometry_metrics_and_markdown_html_exports() -> Fallible<()> {
+        let dir = ScopedTempDir::new("inspect-knob-formats")?;
+        let root = dir.path();
+        fs::write(root.join(CAPTURE), SAMPLE)?;
+        let report = run_reconstruct(
+            &ProjectSandbox::new(root)?,
+            Path::new(CAPTURE),
+            Path::new("out"),
+        )?;
+        fs::write(root.join("report.json"), to_vec(&report)?)?;
+
+        let opts = RenderOptions {
+            isometric: true,
+            show_diagnostics: false,
+        };
+        let (svg, summary) = render_with_summary(root, opts)?;
+        let geom = summary.geometry.as_ref().expect("STL geometry metrics");
+        assert!(geom.manifold_edges_ok);
+        assert!(geom.signed_volume_mm3 > 10_000.0 && geom.signed_volume_mm3 < 12_000.0);
+        assert!(geom.surface_area_mm2 > 2_500.0);
+        assert!((geom.bbox_size_mm[2] - 18.05).abs() < 1e-3);
+        // Flat bore ceiling faces straight down (-Z), giving a 90-degree overhang above build plate.
+        assert_eq!(geom.overhang.overhang_triangle_count, 32);
+        assert!((geom.overhang.max_overhang_angle_deg - 90.0).abs() < 0.05);
+        assert_eq!(geom.mass.grams, None);
+        assert_eq!(geom.mass.provenance, DimensionProvenance::Unknown);
+        assert!((summary.radial_wall_mm.unwrap() - (28.10 - 6.25) * 0.5).abs() < 1e-3);
+        assert!((summary.top_cap_mm.unwrap() - (18.05 - 10.20)).abs() < 1e-3);
+        assert!((summary.tolerances_mm.print_fdm_mm - 0.25).abs() < 1e-6);
+        assert!((summary.tolerances_mm.cnc_mm - 0.05).abs() < 1e-6);
+        let mating = summary.mating_clearance.as_ref().expect("mating clearance");
+        assert!((mating.stl_diametral_clearance_mm.unwrap() - 0.25).abs() < 1e-3);
+        assert_eq!(mating.meets_required_diametral_clearance, Some(true));
+
+        let doc = build_knob_document(&summary);
+        let md = render_markdown_card(&doc);
+        let html = render_html_card(&doc, &svg);
+        assert_eq!(md, render_markdown_card(&doc));
+        assert_eq!(html, render_html_card(&doc, &svg));
+        assert!(md.contains("Verified Source Digests (SHA-256)"));
+        assert!(md.contains(&summary.capture_sha256));
+        assert!(md.contains(summary.stl_sha256.as_deref().unwrap()));
+        assert!(md.contains("Part mass"));
+        assert!(md.contains("Unknown"));
+        assert!(html.contains("<!DOCTYPE html>"));
+        assert!(html.contains("<svg "));
+        assert!(!html.contains("<script"));
+        assert!(!html.contains("https://"));
+        assert!(!html.contains("src="));
+        assert!(!html.contains("href="));
+        assert!(html.contains(&summary.capture_sha256));
+
+        // Blocked diagnostic fallback also renders cleanly in Markdown and HTML without inventing geometry.
+        let unobs = ScopedTempDir::new("inspect-knob-unobs-fmt")?;
+        fs::write(unobs.path().join(CAPTURE), UNOBSERVABLE)?;
+        let blocked = run_reconstruct(
+            &ProjectSandbox::new(unobs.path())?,
+            Path::new(CAPTURE),
+            Path::new("out"),
+        )?;
+        fs::write(unobs.path().join("report.json"), to_vec(&blocked)?)?;
+        let (b_svg, b_sum) = render_with_summary(
+            unobs.path(),
+            RenderOptions {
+                isometric: false,
+                show_diagnostics: true,
+            },
+        )?;
+        assert!(b_sum.geometry.is_none());
+        let b_doc = build_knob_document(&b_sum);
+        let b_md = render_markdown_card(&b_doc);
+        let b_html = render_html_card(&b_doc, &b_svg);
+        assert!(b_md.contains("RECON_UNOBSERVABLE_DIMENSION"));
+        assert!(b_md.contains("None emitted"));
+        assert!(b_html.contains("banner fail"));
+        assert!(b_html.contains("RECON_UNOBSERVABLE_DIMENSION"));
+        assert!(!b_html.contains("<script"));
+        Ok(())
     }
 }
