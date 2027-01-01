@@ -1,0 +1,9 @@
+# Made by `makey make`
+build/
+.pio/
+.starter
+platformio.ini
+parts.h
+hardware.h
+hardware.cpp
+firmware/.gitignore

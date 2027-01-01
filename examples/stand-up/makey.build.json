@@ -1,0 +1,25 @@
+{
+  "name": "Stand Up",
+  "idea": "I sit too long at my desk. I want a little thing that notices when I've been sitting there for ages and nudges me to get up, without being annoying, and I can tell it to shush.",
+  "parts": [
+    {
+      "id": "screen",
+      "part": "oled-1.3"
+    },
+    {
+      "id": "seat",
+      "part": "distance"
+    },
+    {
+      "id": "dial",
+      "part": "knob"
+    }
+  ],
+  "how_to_use": [
+    "Stand the box on its short edge with the knob at the bottom, lid facing your chair, leaning back a little so the sensor sees you and not the desk.",
+    "Turn the knob to choose how long you may sit, from 10 to 120 minutes.",
+    "When the screen blinks, get up. Three minutes away starts the count again.",
+    "Press the knob to shush it for 30 minutes. Press again to cancel.",
+    "If it counts while you are gone, hold the knob for 2 seconds and step away. It learns what the empty chair looks like."
+  ]
+}

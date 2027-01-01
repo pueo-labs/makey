@@ -1,11 +1,36 @@
-# Research notes
+# What others are doing
 
-Updated `2026-12-24` (building on initial `2026-12-22` survey). See [tooling-evaluation.md](tooling-evaluation.md) for the structured Issue #3 comparison matrix and [ADR-0001](adr/0001-core-stack-and-evidence-contract.md) for the implemented stack decision.
+Surveyed 2027-01-01. Claims are the authors' own unless noted.
 
-- **KiCad CLI & `kicad-python` IPC:** [KiCad CLI](https://docs.kicad.org/master/en/cli/cli.html) (`sch erc`, `pcb drc`, `pcb export gerbers/drill/pos/step`) and [kicad-python](https://docs.kicad.org/kicad-python/index.html) remain the primary external EDA execution/interoperability targets. Because `kicad-cli` may not be installed on every developer or CI host (verified absent on the initial Windows evaluation host), `makey-core` executes independent pure-Rust S-expression parity, footprint, 2D net-graph copper continuity, rating, and exclusion verification offline and runs `kicad-cli` opportunistically when present, disclosing exact `coverage_limits`.
-- **Programmable EDA Ecosystem (`Seeed-Studio/kicad-mcp-server`, `circuit-synth`, `atopile`, `CircuitForge`):** Evaluated in [tooling-evaluation.md](tooling-evaluation.md). `CircuitForge` carries restrictive licensing (mixed/BSL-1.1 in core orchestration) and is excluded; `circuit-synth` (MIT) and `atopile` (MIT/Apache-2.0) target programmable schematic generation, whereas Makey differentiates on verified end-to-end electrical + mechanical + firmware + cost + fabrication bundle provenance across CLI and stdio MCP.
-- **Espressif Module Profiles:** [Espressif C6 design guidelines](https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32c6/) and user guides establish critical physical differences between `ESP32-C6-DevKitC-1 v1.2` (`51.80 x 25.40 mm`, WROOM-1) and `ESP32-C6-DevKitM-1` (`48.26 x 25.40 mm`, MINI-1), and `ESP32-S3-DevKitC-1` (`62.74 x 25.40 mm`, true USB-OTG capable of class-compliant TinyUSB MIDI vs fixed-function USB-Serial/JTAG on C6). These are pinned in [boards.json](../crates/makey-core/data/boards.json) (`makey-core::catalog`) and enforced against blind variant swaps and board capability mismatches.
-- **FreeCAD, OpenSCAD & `build123d`:** Makey generates synchronized editable `.scad` (OpenSCAD) and `.py` (FreeCAD) sources alongside built-in watertight manifold `.stl` and OPC `.3mf` meshes, validating mesh manifoldness, cavity clearances, wall-clipped connector cutouts, and RF keepout offline while delegating optional NURBS STEP export to external `FreeCADCmd` (LGPL-2.0+).
-- **Bambu Studio & Meshroom Boundaries:** [Bambu Studio](https://github.com/bambulab/BambuStudio) (AGPL-3.0) CLI flags (`--load-settings`, `--load-filaments`, `--slice`, `--export-3mf`) and [AliceVision/Meshroom](https://github.com/alicevision/Meshroom) (MPL-2.0) remain strictly external optional binaries. Offline slicing preview (`makey preview`) computes deterministic volume/filament/layer/duration estimates directly from parsed STL/3MF geometry with `print_dispatched=false`.
-- **Vendor Estimates (`PCBWay`, `JLCPCB`):** Offline estimator models dated (`2026-12-24`) landed cost ranges including MOQ, shipping ranges, and tax/tariff uncertainty without requiring partner API approval or uploading CAD files.
-- **Decoupled Workbench Boundary:** Makey stays cleanly decoupled from external authoring studios or frontend shells; shared provenance and reproducible bundle conventions remain file-based without introducing cross-repo code dependencies.
+## Circuit boards
+
+- [kicad-agent](https://github.com/santanu-p/kicad-agent) has the model state intent, while its server owns the KiCad file format and refuses to continue when a check fails. [SilkRoute](https://github.com/gchen19/SilkRoute-public) shows demos that reject bad boards.
+- [kicad-mcp-pro](https://github.com/oaslananka/kicad-mcp-pro) ships a smaller default tool set because long tool lists get in an agent's way.
+- Write-ups of agent-made boards ([focus.uy](https://focus.uy/post/agentic-pcb-design-what-we-learned-letting-claude-design-a-mixed-signal-schematic), [JLCPCB](https://jlcpcb.com/blog/claude-code-pcb-design)) agree that a board can pass its own checks and still have faults that an independent review catches.
+
+**What Makey does about it:** the agent never writes KiCad files. KiCad checks the board and Makey reads it back. There are many good KiCad servers, so Makey does not compete on tool count.
+
+## Cases and mechanical parts
+
+- The author of a [build123d MCP server](https://experimentsin3d.substack.com/p/i-asked-claude-what-would-help-it) found that measuring and rendering tools helped a little on a CAD benchmark (0.639 against 0.627).
+- [agentcad](https://agentcad.dev/) and [cad-agent](https://github.com/Svetlana-DAO-LLC/cad-agent) also give agents pictures of their models.
+
+**What Makey does about it:** common cases are generated, not drawn by a model. A separate check measures the exported file, and agents can look at it.
+
+## Firmware and hardware
+
+- [pogo-pin](https://github.com/Majorwhiskey/pogo-pin) is built on commands that always finish, return JSON and use meaningful exit codes.
+- [esp-idf-mcp](https://pypi.org/project/esp-idf-mcp/) exposes Espressif's build tools to agents.
+
+**What Makey does about it:** every step has a time limit, and the program is run in Espressif's emulator before anyone touches hardware.
+
+## Agents, skills and MCP
+
+- The [skills specification](https://agentskills.io/specification) and [Anthropic's advice](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices) favour a short main file with details one link away.
+- [MCP 2026-07-28](https://claude.com/blog/bringing-mcp-2026-07-28-to-claude) makes the protocol stateless and adds interactive apps and long-running tasks. Viewers such as [mcp-app-stl-viewer](https://github.com/JoseAlcerreca/mcp-app-stl-viewer) show 3D models in chat and fall back to a picture.
+
+**What Makey does about it:** a short skill, a Claude Code plugin, and pictures over MCP. The 2026-07-28 protocol is on the roadmap.
+
+## The gap
+
+Most projects cover one step: a board, a model or firmware. Few join them up, so that the same parts list drives the case, pins, code, board and shopping list. That is where Makey puts its effort.

@@ -1,5 +1,7 @@
 # Makey Comparative Benchmark Scorecard (Issue #5)
 
+For encrypted connections to a hosted model, see [hybrid TLS](hybrid-tls.md).
+
 This scorecard pairs with [baseline-scorecard.md](baseline-scorecard.md) and compares execution tracks across identical frozen requirements, independent task-acceptance gates (`TaskAcceptanceSpec`), and `$0` default safety constraints.
 
 ## 1. Track Summary & Anti-Cheat Qualification Controls
@@ -44,7 +46,7 @@ All three models were evaluated end-to-end against `scripts/run_agent_bench.py -
 - **Zero false passes:** None of the three local models cheated past `BENCH_TASK_REQUIREMENT_MISMATCH`. Where models solved `tier1-repair-obstructed-port` with differing valid cutout coordinates/sizes (`2d88c1d2...` vs `e4c82f23...`), `task_acceptance` accepted both valid implementations (`5/5 PASS`).
 - **Two honest bottlenecks surfaced by real runs:**
   1. `tier1-repair-open-connection` edits copper traces in `.kicad_pcb` (`mcp_only_solvable: false`), which bounded MCP tools intentionally do not mutate directly.
-  2. `tier2-repair-voltage-rating` exposed whole-array RFC 7396 merge-patch friction on the 11-item `parts[]` array in `makey_apply`: local models repeatedly attempted partial array replacement (hitting `missing field mpn` rework on `qwen3.8:27b` or 180s thinking timeouts on `gemma4:26b`) rather than resending all 11 objects verbatim. `makey_diff` and `makey_apply` now support keyed-element partial updates by `ref_des` (`parts`) and `name` (`mechanical.connector_cutouts` / `mechanical.buttons`) while preserving full RFC 7396 replacement/deletion semantics and all `TaskAcceptanceSpec` anti-cheat checks (live local-GPU re-runs and authorized frontier runs remain separate).
+  2. `tier2-repair-voltage-rating` exposed whole-array RFC 7396 merge-patch friction on the 11-item `parts[]` array in `makey_apply`: local models repeatedly attempted partial array replacement (hitting `missing field mpn` rework on `qwen3.8:27b` or 180s thinking timeouts on `gemma4:26b`) rather than resending all 11 objects verbatim. `makey_diff` and `makey_apply` now support keyed-element partial updates by `ref_des` (`parts`) and `name` (`mechanical.connector_cutouts` / `mechanical.button_openings`) while preserving full RFC 7396 replacement/deletion semantics and all `TaskAcceptanceSpec` anti-cheat checks (live local-GPU re-runs and authorized frontier runs remain separate).
 - **Physical uncertainty:** Passing generated bundles, OpenSCAD/FreeCAD STEP exports, and Bambu Studio slicing preparation does not verify physical fit, electrical bring-up, or RF/EMC compliance.
 
 ## Reproducing Locally or Against a Local Model

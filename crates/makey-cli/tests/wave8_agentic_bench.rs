@@ -3,7 +3,7 @@ use makey_core::cad::sync_enclosure_report;
 use makey_core::check::run_check;
 use makey_core::ledger::{apply_patch, load_manifest};
 use makey_core::sandbox::ProjectSandbox;
-use makey_core::schema::CheckStatus;
+use makey_core::schema::{CheckStatus, EvidenceReport};
 use makey_core::temp::ScopedTempDir;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -138,7 +138,9 @@ fn interactive_mcp_repair_loop_passes_agentic_benchmark_grader() {
         &json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "makey_check", "arguments": {}}}),
     );
     assert_eq!(check_fixed["result"]["isError"], false);
-    assert_eq!(check_fixed["result"]["structuredContent"]["status"], "pass");
+    let fixed: EvidenceReport =
+        serde_json::from_value(check_fixed["result"]["structuredContent"].clone()).unwrap();
+    assert!(fixed.structure_ok(), "{:?}", fixed.diagnostics);
 
     let export_resp = send_rpc(
         &mut stdin,
@@ -237,7 +239,7 @@ fn unrelated_healthy_fixtures_fail_task_acceptance() {
     // Healthy Tier 1 custom-carrier fails Tier 2 desk-console grading
     let tier1_dir = repo_root().join("fixtures/fleet-lantern/custom-carrier");
     let chk1 = run_check(&ProjectSandbox::new(&tier1_dir).unwrap()).unwrap();
-    assert_eq!(chk1.status, CheckStatus::Pass);
+    assert!(chk1.structure_ok());
     let g_wrong_tier =
         grade_agent_workspace(&repo_sb, "tier2-repair-voltage-rating", &tier1_dir, None).unwrap();
     assert_eq!(g_wrong_tier.status, CheckStatus::Fail);
@@ -253,7 +255,7 @@ fn unrelated_healthy_fixtures_fail_task_acceptance() {
     // Healthy baseline-no-pcb fails Tier 1 custom-carrier port-repair grading
     let base_dir = repo_root().join("fixtures/fleet-lantern/baseline-no-pcb");
     let chk_base = run_check(&ProjectSandbox::new(&base_dir).unwrap()).unwrap();
-    assert_eq!(chk_base.status, CheckStatus::Pass);
+    assert!(chk_base.structure_ok());
     let g_wrong_arch =
         grade_agent_workspace(&repo_sb, "tier1-repair-obstructed-port", &base_dir, None).unwrap();
     assert_eq!(g_wrong_arch.status, CheckStatus::Fail);
@@ -282,9 +284,8 @@ fn cheating_feature_removal_and_rail_downgrade_fail_task_acceptance() {
         &json!({ "power_budget": { "supply_voltage_v": 3.3, "max_supply_current_ma": 500.0 } }),
     )
     .unwrap();
-    assert_eq!(
-        run_check(&sb_volt).unwrap().status,
-        CheckStatus::Pass,
+    assert!(
+        run_check(&sb_volt).unwrap().structure_ok(),
         "generic check allows 4.0V cap on downgraded 3.3V rail"
     );
     let g_volt =
@@ -305,9 +306,8 @@ fn cheating_feature_removal_and_rail_downgrade_fail_task_acceptance() {
     m_cut.mechanical.connector_cutouts.clear();
     apply_patch(&sb_cut, 1, &json!({ "mechanical": m_cut.mechanical })).unwrap();
     sync_enclosure_report(&sb_cut).unwrap();
-    assert_eq!(
-        run_check(&sb_cut).unwrap().status,
-        CheckStatus::Pass,
+    assert!(
+        run_check(&sb_cut).unwrap().structure_ok(),
         "generic check passes once cutout requirement is deleted"
     );
     let g_cut =
@@ -374,7 +374,7 @@ fn desk_candidate() -> (ScopedTempDir, ProjectSandbox) {
         temp.path(),
     );
     let sandbox = ProjectSandbox::new(temp.path()).unwrap();
-    assert_eq!(run_check(&sandbox).unwrap().status, CheckStatus::Pass);
+    assert!(run_check(&sandbox).unwrap().structure_ok());
     (temp, sandbox)
 }
 

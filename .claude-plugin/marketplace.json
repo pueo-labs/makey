@@ -1,0 +1,8 @@
+{
+  "name": "makey",
+  "description": "Makey: turn gadget ideas into things you can build.",
+  "owner": { "name": "Pueo Labs" },
+  "plugins": [
+    { "name": "makey", "source": "./", "description": "From an idea to a device you can print, wire and flash." }
+  ]
+}

@@ -18,6 +18,7 @@ const TOOL_SPECS: &[ToolProbeSpec] = &[
         id: "kicad-cli",
         candidates: &["kicad-cli"],
         abs_candidates: &[
+            r"C:\Program Files\KiCad\10.0\bin\kicad-cli.exe",
             r"C:\Program Files\KiCad\9.0\bin\kicad-cli.exe",
             r"C:\Program Files\KiCad\8.0\bin\kicad-cli.exe",
             "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli",
@@ -67,7 +68,7 @@ const TOOL_SPECS: &[ToolProbeSpec] = &[
         // On Windows/macOS, bambu-studio is a desktop GUI binary whose `--help` can spawn cleanly without stdout.
         probe_abs_version: false,
         version_args: &["--help"],
-        license: "AGPL-3.0 (external binary — never bundle or link)",
+        license: "AGPL-3.0 (external binary, never bundle or link)",
         notes: "Local 3MF slicing preview CLI; offline estimation fallback used when absent",
     },
     ToolProbeSpec {
@@ -176,5 +177,21 @@ pub fn run_doctor(project_root: &std::path::Path) -> EvidenceReport {
         ));
     }
     report.data = serde_json::to_value(tools).unwrap_or(serde_json::Value::Null);
+    // The tools `makey make` runs, so a missing one is known before building.
+    let mut missing = Vec::new();
+    for (name, what) in crate::build::toolchain::TOOLS {
+        match crate::build::toolchain::find(name) {
+            Some(path) => report
+                .assumptions
+                .push(format!("makey make: {what} at {}", path.display())),
+            None => missing.push(*what),
+        }
+    }
+    if !missing.is_empty() {
+        report.coverage_limits.push(format!(
+            "`makey make` will skip checks that need: {}. Run scripts/setup-tools.sh to add them.",
+            missing.join("; ")
+        ));
+    }
     report
 }

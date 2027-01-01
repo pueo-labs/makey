@@ -101,7 +101,7 @@ fn mcp_stdio_server_matches_cli_and_enforces_sandbox_and_revision_safety() {
             .any(|n| n.contains("shell") || n.contains("purchase") || n.contains("order"))
     );
 
-    // 2) makey_check via MCP passes
+    // 2) makey_check finds no errors, and says what KiCad and a printer would
     let check_resp = send_rpc(
         &mut stdin,
         &mut stdout,
@@ -113,7 +113,22 @@ fn mcp_stdio_server_matches_cli_and_enforces_sandbox_and_revision_safety() {
         }),
     );
     assert_eq!(check_resp["result"]["isError"], false);
-    assert_eq!(check_resp["result"]["structuredContent"]["status"], "pass");
+    let report = &check_resp["result"]["structuredContent"];
+    assert_eq!(report["status"], "warn");
+    let found: BTreeSet<(&str, &str)> = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["severity"] != "info")
+        .map(|d| (d["severity"].as_str().unwrap(), d["code"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        found,
+        BTreeSet::from([
+            ("warn", "CAD_ENCLOSURE_CANNOT_OPEN"),
+            ("warn", "EDA_NOT_LOADABLE_IN_KICAD")
+        ])
+    );
 
     // 3) CLI vs MCP export ZIP SHA-256 bit-for-bit parity!
     let mcp_export = send_rpc(

@@ -1,4 +1,5 @@
 pub mod bench;
+pub mod build;
 pub mod bundle;
 pub mod cad;
 pub mod catalog;

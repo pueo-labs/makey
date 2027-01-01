@@ -1,4 +1,4 @@
-# Makey Security & Threat Model (`v0.2.0`)
+# Makey Security & Threat Model
 
 Makey runs untrusted CAD/EDA/JSON/capture artifacts and exposes a local stdio MCP server (`makey mcp`) to AI agents. Its security boundaries are enforced in pure Rust (`makey-core`) with zero background network calls.
 
@@ -22,3 +22,12 @@ Makey runs untrusted CAD/EDA/JSON/capture artifacts and exposes a local stdio MC
 - All temporary scratch directories (`kicad-cli`, `FreeCADCmd`, `bambu-studio`, and `makey bench`) are created atomically via `ScopedTempDir` (`std::fs::create_dir` with PID + nanosecond + atomic counter) and cleaned up automatically on `Drop`.
 - Optional copyleft binaries (`kicad-cli` GPL-3.0+, `openscad` GPL-2.0, `FreeCADCmd` LGPL-2.0+, `bambu-studio` AGPL-3.0) are executed only as standalone subprocesses when explicitly installed on `PATH`, never linked or redistributed.
 - Zero arbitrary shell execution, zero background uploads, zero vendor account creation, and zero automated purchasing or printer dispatch (`is_live_quote: false`, `print_dispatched: false`).
+
+## 5. `makey make`
+- `makey.build.json` is size-limited, and unknown fields are refused. Names and the idea text are filtered before they reach C++, KiCad or HTML files; tests cover attempts to break out.
+- Makey deletes only a `build/` folder that it marked as its own. It refuses links in place of `build/`, `firmware/` or the build file.
+- Tools run directly, never through a shell, and have time limits. Makey does not download anything itself.
+- **The first firmware build uses the network.** PlatformIO downloads the ESP32 compiler and the pinned driver libraries. Nothing about the project is sent.
+- **`app.cpp` is code you are trusting.** It is compiled on your computer and run in an emulator, and a compiler can read any file you can. Read code from strangers before building it.
+- KiCad and PrusaSlicer run in containers with no network that see only the folder they work in. The CAD script, compiler, router and emulator run as your user.
+- `scripts/setup-tools.sh` needs no root. It checks SHA-256 for the emulator, its library and the router. Python packages are pinned by version, and container images by tag, not by digest.

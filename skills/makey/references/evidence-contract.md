@@ -31,6 +31,8 @@ All CLI commands (`makey ... --json`) and stdio MCP tool calls (`makey mcp --pro
 | `BOARD_CAPABILITY_MISMATCH` | Board | Firmware USB interface incompatible with board hardware (e.g., USB-MIDI on ESP32-C6) |
 | `CAD_PORT_OBSTRUCTED` | CAD | Enclosure wall blocks or under-sizes port opening (triangle contact within the wall on all five supported faces) |
 | `CAD_BUTTON_OBSTRUCTED` | CAD | Enclosure top wall mesh blocks button opening |
+| `EDA_NOT_LOADABLE_IN_KICAD` | EDA | Warning. The file lacks sections KiCad needs, so KiCad cannot open it. Do not send it to a board maker |
+| `CAD_ENCLOSURE_CANNOT_OPEN` | CAD | Warning. The case is one closed shell with no lid or opening, so nothing can be put inside |
 | `CAD_INVALID_DIMENSION` | CAD | Non-finite, negative, or zero mechanical dimensions |
 | `CAD_NON_MANIFOLD_OR_EMPTY` | CAD | Mesh fails closed 2-manifold or positive-volume check |
 | `CAD_ANTENNA_KEEPOUT_VIOLATION` | CAD | Enclosure wall clearance below RF keepout limit |
@@ -45,3 +47,20 @@ All CLI commands (`makey ... --json`) and stdio MCP tool calls (`makey mcp --pro
 | `BOARD_VARIANT_MISMATCH` | Photo-CAD | Physical board measurement/module contradicts declared profile |
 | `BENCH_TASK_REQUIREMENT_MISMATCH` | Benchmark | Candidate workspace drops required board, supply rail, parts, nets, cutouts, buttons, firmware state, revision advance, or export identity |
 | `BENCH_GATE_FAILURE` | Benchmark | One or more grading/suite acceptance gates failed |
+
+## `makey make` report
+
+`makey make` writes a different, smaller report to `build/report.json`: `status`, `ready` (to print, flash and order), `checks[]` (`id`, `status` of `pass | fail | skipped`, `summary`, `details`), `notes` and `not_checked`.
+
+| Code | Meaning |
+| :--- | :--- |
+| `CASE_NOT_WATERTIGHT` | An exported part has holes in its surface |
+| `CASE_WRONG_SIZE` | The exported case is not the size that was designed |
+| `CASE_TOO_BIG_TO_PRINT` | It does not fit `printer_mm` |
+| `CASE_COLLISION` | Plastic where a component goes |
+| `CASE_CANNOT_ASSEMBLE` | A part cannot be moved into its place |
+| `PARTS_OVERLAP` | Two parts share space |
+| `MOUNT_NO_SUPPORT`, `MOUNT_NO_SCREW_HOLE` | A post is missing, or its screw hole is blocked |
+| `USB_BLOCKED`, `OPENING_BLOCKED` | A plug, screen or knob is covered |
+
+These mean Makey has a fault, not that the person chose badly. Report it with the build file, and try a different set of parts.

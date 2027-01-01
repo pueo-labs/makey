@@ -119,7 +119,7 @@ fn rotated_footprint_layer_vias_tjunction_zone_and_keepout_fidelity() {
 
     let sb = ProjectSandbox::new(&ws).unwrap();
     let ok_rep = run_check(&sb).unwrap();
-    assert_eq!(ok_rep.status, CheckStatus::Pass, "{:?}", ok_rep.diagnostics);
+    assert!(ok_rep.structure_ok(), "{:?}", ok_rep.diagnostics);
 
     // 2) Removing vias breaks SMD F.Cu <-> B.Cu zone continuity!
     let no_vias = rotated_pcb
@@ -174,7 +174,7 @@ fn top_face_mesh_obstruction_and_board_capability_guard() {
     let tris = generate_enclosure_triangles(&no_top_cutout_spec);
     // A valid first mesh must not mask a blocked second one.
     let sb = ProjectSandbox::new(&ws).unwrap();
-    assert_eq!(run_check(&sb).unwrap().status, CheckStatus::Pass);
+    assert!(run_check(&sb).unwrap().structure_ok());
     std::fs::write(
         ws.join("cad/enclosure.3mf"),
         build_3mf_bytes("obstructed", &tris).unwrap(),

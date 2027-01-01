@@ -9,6 +9,19 @@ This document evaluates existing EDA, mechanical CAD, and slicer tooling against
 - Independent verification (separate authoritative checks rather than LLM self-attestation)
 - Clear license and redistribution boundaries (especially GPL/AGPL external binaries)
 
+> **Update, 2027-01-01.** `makey make` now runs these tools on Linux, installed without root by `scripts/setup-tools.sh`:
+>
+> | Job | Tool | Why |
+> | --- | --- | --- |
+> | Case | build123d 0.15.0 | Real solids, STEP output, plain Python, installs from PyPI |
+> | Firmware | PlatformIO 6.2.0 | One project file pins the compiler and every library |
+> | Test run | Espressif QEMU 9.2.2 | The chip maker's own emulator |
+> | Slicing | PrusaSlicer | Packaged by Debian, works without a screen |
+> | Board | KiCad 10 | Official container; the authority on its own files |
+> | Routing | Freerouting 2.6.0 | Works with KiCad's exchange format, so Makey needs no router |
+>
+> KiCad 10.0.9 was also run on the example boards below. It could not open any of the four files tried.
+
 > **Verification Epistemology:** Upstream specifications documented below reflect vendor/repository documentation inspected during evaluation; locally executed verification is distinguished explicitly from documented capabilities. On the Windows evaluation workstation, `rustc`, `cargo`, `python`, and `bambu-studio.exe` (`C:\Program Files\Bambu Studio\bambu-studio.exe`) are installed and `bambu-studio` CLI slicing was verified live via `makey preview --json`, whereas `kicad-cli`, `FreeCADCmd`, `openscad`, and `meshroom_batch` are absent locally. In public GitHub Actions CI ([ci.yml](../.github/workflows/ci.yml), `ubuntu-latest`), both `openscad` and `freecad` (`freecadcmd`) are installed and executed live in the `external-cad-tools` job. Makey's offline verifiers and `makey doctor` operate consistently across both partial and full-tool hosts.
 
 ---

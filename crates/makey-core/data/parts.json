@@ -1,0 +1,2455 @@
+{
+ "catalog_date": "2027-01-01",
+ "attribution": "Dimensions and nets extracted from Adafruit open hardware board files (CC BY-SA); names, prices and stock from adafruit.com.",
+ "boards": [
+  {
+   "id": "feather-esp32-v2",
+   "kind": "board",
+   "does": "",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 5400,
+    "name": "Adafruit ESP32 Feather V2 -  8MB Flash + 2 MB PSRAM",
+    "url": "https://www.adafruit.com/product/5400",
+    "price_usd": 19.95,
+    "in_stock": true,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 130,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "size_mm": [
+    50.8,
+    22.86
+   ],
+   "holes": [
+    [
+     2.54,
+     2.54,
+     2.5
+    ],
+    [
+     2.54,
+     20.32,
+     2.5
+    ],
+    [
+     48.26,
+     2.54,
+     2.54
+    ],
+    [
+     48.26,
+     20.32,
+     2.54
+    ]
+   ],
+   "qt": [
+    {
+     "at": [
+      29.782,
+      15.748
+     ],
+     "side": "top"
+    }
+   ],
+   "tall": [
+    {
+     "name": "JSTPH",
+     "side": "top",
+     "box": [
+      6.785,
+      13.304,
+      15.186,
+      22.504
+     ],
+     "tall_mm": 8.0
+    },
+    {
+     "name": "STEMMA_I2C_QTRA",
+     "side": "top",
+     "box": [
+      28.019,
+      12.348,
+      32.242,
+      19.148
+     ],
+     "tall_mm": 3.0
+    },
+    {
+     "name": "USB Type C",
+     "side": "top",
+     "box": [
+      -1.143,
+      6.96,
+      6.787,
+      15.9
+     ],
+     "tall_mm": 3.4
+    }
+   ],
+   "height_basis": "component heights are allowances; footprints are from the board file",
+   "source": {
+    "repo": "https://github.com/adafruit/Adafruit-ESP32-Feather-V2-PCB",
+    "commit": "cbde2c6658acb3c788616ceb13423b5d36305ef0",
+    "file": "Adafruit ESP32 Feather V2.brd",
+    "sha256": "77fdb1f97d934c0ddbc536d5503b9c867a7815a944ac8c8f061de8632e5150fe"
+   },
+   "pins": [
+    {
+     "header": "JP1",
+     "pin": 1,
+     "at": [
+      44.45,
+      1.27
+     ],
+     "net": "I37",
+     "role": "GPIO",
+     "gpio": 37
+    },
+    {
+     "header": "JP1",
+     "pin": 2,
+     "at": [
+      41.91,
+      1.27
+     ],
+     "net": "TX/IO8",
+     "role": "GPIO",
+     "gpio": 8
+    },
+    {
+     "header": "JP1",
+     "pin": 3,
+     "at": [
+      39.37,
+      1.27
+     ],
+     "net": "RX/IO7",
+     "role": "GPIO",
+     "gpio": 7
+    },
+    {
+     "header": "JP1",
+     "pin": 4,
+     "at": [
+      36.83,
+      1.27
+     ],
+     "net": "MISO",
+     "role": "GPIO",
+     "gpio": 21
+    },
+    {
+     "header": "JP1",
+     "pin": 5,
+     "at": [
+      34.29,
+      1.27
+     ],
+     "net": "MOSI",
+     "role": "GPIO",
+     "gpio": 19
+    },
+    {
+     "header": "JP1",
+     "pin": 6,
+     "at": [
+      31.75,
+      1.27
+     ],
+     "net": "SCK",
+     "role": "GPIO",
+     "gpio": 5
+    },
+    {
+     "header": "JP1",
+     "pin": 7,
+     "at": [
+      29.21,
+      1.27
+     ],
+     "net": "A5_IO4",
+     "role": "GPIO",
+     "gpio": 4
+    },
+    {
+     "header": "JP1",
+     "pin": 8,
+     "at": [
+      26.67,
+      1.27
+     ],
+     "net": "A4_I36",
+     "role": "GPIO",
+     "gpio": 36
+    },
+    {
+     "header": "JP1",
+     "pin": 9,
+     "at": [
+      24.13,
+      1.27
+     ],
+     "net": "A3_I39",
+     "role": "GPIO",
+     "gpio": 39
+    },
+    {
+     "header": "JP1",
+     "pin": 10,
+     "at": [
+      21.59,
+      1.27
+     ],
+     "net": "A2_I34",
+     "role": "GPIO",
+     "gpio": 34
+    },
+    {
+     "header": "JP1",
+     "pin": 11,
+     "at": [
+      19.05,
+      1.27
+     ],
+     "net": "A1_DAC1",
+     "role": "GPIO",
+     "gpio": 25
+    },
+    {
+     "header": "JP1",
+     "pin": 12,
+     "at": [
+      16.51,
+      1.27
+     ],
+     "net": "A0_DAC2",
+     "role": "GPIO",
+     "gpio": 26
+    },
+    {
+     "header": "JP1",
+     "pin": 13,
+     "at": [
+      13.97,
+      1.27
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "JP1",
+     "pin": 14,
+     "at": [
+      11.43,
+      1.27
+     ],
+     "net": "",
+     "role": "NC",
+     "gpio": null
+    },
+    {
+     "header": "JP1",
+     "pin": 15,
+     "at": [
+      8.89,
+      1.27
+     ],
+     "net": "3.3V",
+     "role": "3V3",
+     "gpio": null
+    },
+    {
+     "header": "JP1",
+     "pin": 16,
+     "at": [
+      6.35,
+      1.27
+     ],
+     "net": "RESET",
+     "role": "RST",
+     "gpio": null
+    },
+    {
+     "header": "JP3",
+     "pin": 1,
+     "at": [
+      16.51,
+      21.59
+     ],
+     "net": "VBAT",
+     "role": "BAT",
+     "gpio": null
+    },
+    {
+     "header": "JP3",
+     "pin": 2,
+     "at": [
+      19.05,
+      21.59
+     ],
+     "net": "EN",
+     "role": "EN",
+     "gpio": null
+    },
+    {
+     "header": "JP3",
+     "pin": 3,
+     "at": [
+      21.59,
+      21.59
+     ],
+     "net": "VBUS",
+     "role": "5V",
+     "gpio": null
+    },
+    {
+     "header": "JP3",
+     "pin": 4,
+     "at": [
+      24.13,
+      21.59
+     ],
+     "net": "IO13_A12",
+     "role": "GPIO",
+     "gpio": 13
+    },
+    {
+     "header": "JP3",
+     "pin": 5,
+     "at": [
+      26.67,
+      21.59
+     ],
+     "net": "IO12_A11",
+     "role": "GPIO",
+     "gpio": 12
+    },
+    {
+     "header": "JP3",
+     "pin": 6,
+     "at": [
+      29.21,
+      21.59
+     ],
+     "net": "IO27_A10",
+     "role": "GPIO",
+     "gpio": 27
+    },
+    {
+     "header": "JP3",
+     "pin": 7,
+     "at": [
+      31.75,
+      21.59
+     ],
+     "net": "IO33_A9",
+     "role": "GPIO",
+     "gpio": 33
+    },
+    {
+     "header": "JP3",
+     "pin": 8,
+     "at": [
+      34.29,
+      21.59
+     ],
+     "net": "IO15_A8",
+     "role": "GPIO",
+     "gpio": 15
+    },
+    {
+     "header": "JP3",
+     "pin": 9,
+     "at": [
+      36.83,
+      21.59
+     ],
+     "net": "IO32_A7",
+     "role": "GPIO",
+     "gpio": 32
+    },
+    {
+     "header": "JP3",
+     "pin": 10,
+     "at": [
+      39.37,
+      21.59
+     ],
+     "net": "IO14_A6",
+     "role": "GPIO",
+     "gpio": 14
+    },
+    {
+     "header": "JP3",
+     "pin": 11,
+     "at": [
+      41.91,
+      21.59
+     ],
+     "net": "SCL",
+     "role": "GPIO",
+     "gpio": 20
+    },
+    {
+     "header": "JP3",
+     "pin": 12,
+     "at": [
+      44.45,
+      21.59
+     ],
+     "net": "SDA",
+     "role": "GPIO",
+     "gpio": 22
+    }
+   ],
+   "usb": {
+    "at": [
+     2.667,
+     11.43
+    ],
+    "box": [
+     -1.143,
+     6.96,
+     6.787,
+     15.9
+    ],
+    "side": "left"
+   },
+   "pio_board": "adafruit_feather_esp32_v2",
+   "qemu_machine": "esp32",
+   "mcu": "ESP32",
+   "input_only": [
+    34,
+    35,
+    36,
+    37,
+    38,
+    39
+   ],
+   "strapping": [
+    0,
+    2,
+    5,
+    12,
+    15
+   ],
+   "led_pins": [
+    13
+   ],
+   "onboard_i2c": {},
+   "wireless_ma": 250,
+   "psram": true
+  },
+  {
+   "id": "feather-esp32-s3",
+   "kind": "board",
+   "does": "",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 5323,
+    "name": "Adafruit ESP32-S3 Feather with STEMMA QT / Qwiic",
+    "url": "https://www.adafruit.com/product/5323",
+    "price_usd": 17.5,
+    "in_stock": true,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 130,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "size_mm": [
+    50.8,
+    22.86
+   ],
+   "holes": [
+    [
+     2.54,
+     2.54,
+     2.5
+    ],
+    [
+     2.54,
+     20.32,
+     2.5
+    ],
+    [
+     48.26,
+     1.841,
+     2.2
+    ],
+    [
+     48.26,
+     20.955,
+     2.2
+    ]
+   ],
+   "qt": [
+    {
+     "at": [
+      22.352,
+      11.43
+     ],
+     "side": "bottom"
+    }
+   ],
+   "tall": [
+    {
+     "name": "JSTPH",
+     "side": "top",
+     "box": [
+      6.722,
+      13.367,
+      15.122,
+      22.567
+     ],
+     "tall_mm": 8.0
+    },
+    {
+     "name": "USB C",
+     "side": "top",
+     "box": [
+      -1.143,
+      6.96,
+      6.787,
+      15.9
+     ],
+     "tall_mm": 3.4
+    },
+    {
+     "name": "JST SH",
+     "side": "top",
+     "box": [
+      20.59,
+      8.03,
+      24.813,
+      14.83
+     ],
+     "tall_mm": 3.0
+    }
+   ],
+   "height_basis": "component heights are allowances; footprints are from the board file",
+   "source": {
+    "repo": "https://github.com/adafruit/Adafruit-Feather-ESP32-S3-PCB",
+    "commit": "2c95ed51a500d929fd6d8f519b895f0c4daeb982",
+    "file": "Adafruit ESP32-S3 8MB No PSRAM.brd",
+    "sha256": "5b06b9c6291545a2c9da0993a642e513a75c5901e26836a2ee559077147abcca"
+   },
+   "pins": [
+    {
+     "header": "JP1",
+     "pin": 1,
+     "at": [
+      44.45,
+      1.27
+     ],
+     "net": "TXD0",
+     "role": "NC",
+     "gpio": null
+    },
+    {
+     "header": "JP1",
+     "pin": 2,
+     "at": [
+      41.91,
+      1.27
+     ],
+     "net": "TX",
+     "role": "GPIO",
+     "gpio": 39
+    },
+    {
+     "header": "JP1",
+     "pin": 3,
+     "at": [
+      39.37,
+      1.27
+     ],
+     "net": "RX",
+     "role": "GPIO",
+     "gpio": 38
+    },
+    {
+     "header": "JP1",
+     "pin": 4,
+     "at": [
+      36.83,
+      1.27
+     ],
+     "net": "MISO",
+     "role": "GPIO",
+     "gpio": 37
+    },
+    {
+     "header": "JP1",
+     "pin": 5,
+     "at": [
+      34.29,
+      1.27
+     ],
+     "net": "MOSI",
+     "role": "GPIO",
+     "gpio": 35
+    },
+    {
+     "header": "JP1",
+     "pin": 6,
+     "at": [
+      31.75,
+      1.27
+     ],
+     "net": "SCK",
+     "role": "GPIO",
+     "gpio": 36
+    },
+    {
+     "header": "JP1",
+     "pin": 7,
+     "at": [
+      29.21,
+      1.27
+     ],
+     "net": "A5",
+     "role": "GPIO",
+     "gpio": 8
+    },
+    {
+     "header": "JP1",
+     "pin": 8,
+     "at": [
+      26.67,
+      1.27
+     ],
+     "net": "A4",
+     "role": "GPIO",
+     "gpio": 14
+    },
+    {
+     "header": "JP1",
+     "pin": 9,
+     "at": [
+      24.13,
+      1.27
+     ],
+     "net": "A3",
+     "role": "GPIO",
+     "gpio": 15
+    },
+    {
+     "header": "JP1",
+     "pin": 10,
+     "at": [
+      21.59,
+      1.27
+     ],
+     "net": "A2",
+     "role": "GPIO",
+     "gpio": 16
+    },
+    {
+     "header": "JP1",
+     "pin": 11,
+     "at": [
+      19.05,
+      1.27
+     ],
+     "net": "A1",
+     "role": "GPIO",
+     "gpio": 17
+    },
+    {
+     "header": "JP1",
+     "pin": 12,
+     "at": [
+      16.51,
+      1.27
+     ],
+     "net": "A0",
+     "role": "GPIO",
+     "gpio": 18
+    },
+    {
+     "header": "JP1",
+     "pin": 13,
+     "at": [
+      13.97,
+      1.27
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "JP1",
+     "pin": 14,
+     "at": [
+      11.43,
+      1.27
+     ],
+     "net": "3.3V",
+     "role": "3V3",
+     "gpio": null
+    },
+    {
+     "header": "JP1",
+     "pin": 15,
+     "at": [
+      8.89,
+      1.27
+     ],
+     "net": "3.3V",
+     "role": "3V3",
+     "gpio": null
+    },
+    {
+     "header": "JP1",
+     "pin": 16,
+     "at": [
+      6.35,
+      1.27
+     ],
+     "net": "RESET",
+     "role": "RST",
+     "gpio": null
+    },
+    {
+     "header": "JP3",
+     "pin": 1,
+     "at": [
+      16.51,
+      21.59
+     ],
+     "net": "VBAT",
+     "role": "BAT",
+     "gpio": null
+    },
+    {
+     "header": "JP3",
+     "pin": 2,
+     "at": [
+      19.05,
+      21.59
+     ],
+     "net": "EN",
+     "role": "EN",
+     "gpio": null
+    },
+    {
+     "header": "JP3",
+     "pin": 3,
+     "at": [
+      21.59,
+      21.59
+     ],
+     "net": "VBUS",
+     "role": "5V",
+     "gpio": null
+    },
+    {
+     "header": "JP3",
+     "pin": 4,
+     "at": [
+      24.13,
+      21.59
+     ],
+     "net": "D13",
+     "role": "GPIO",
+     "gpio": 13
+    },
+    {
+     "header": "JP3",
+     "pin": 5,
+     "at": [
+      26.67,
+      21.59
+     ],
+     "net": "D12",
+     "role": "GPIO",
+     "gpio": 12
+    },
+    {
+     "header": "JP3",
+     "pin": 6,
+     "at": [
+      29.21,
+      21.59
+     ],
+     "net": "D11",
+     "role": "GPIO",
+     "gpio": 11
+    },
+    {
+     "header": "JP3",
+     "pin": 7,
+     "at": [
+      31.75,
+      21.59
+     ],
+     "net": "D10",
+     "role": "GPIO",
+     "gpio": 10
+    },
+    {
+     "header": "JP3",
+     "pin": 8,
+     "at": [
+      34.29,
+      21.59
+     ],
+     "net": "D9",
+     "role": "GPIO",
+     "gpio": 9
+    },
+    {
+     "header": "JP3",
+     "pin": 9,
+     "at": [
+      36.83,
+      21.59
+     ],
+     "net": "D6",
+     "role": "GPIO",
+     "gpio": 6
+    },
+    {
+     "header": "JP3",
+     "pin": 10,
+     "at": [
+      39.37,
+      21.59
+     ],
+     "net": "D5",
+     "role": "GPIO",
+     "gpio": 5
+    },
+    {
+     "header": "JP3",
+     "pin": 11,
+     "at": [
+      41.91,
+      21.59
+     ],
+     "net": "SCL",
+     "role": "GPIO",
+     "gpio": 4
+    },
+    {
+     "header": "JP3",
+     "pin": 12,
+     "at": [
+      44.45,
+      21.59
+     ],
+     "net": "SDA",
+     "role": "GPIO",
+     "gpio": 3
+    }
+   ],
+   "usb": {
+    "at": [
+     2.667,
+     11.43
+    ],
+    "box": [
+     -1.143,
+     6.96,
+     6.787,
+     15.9
+    ],
+    "side": "left"
+   },
+   "pio_board": "adafruit_feather_esp32s3_nopsram",
+   "qemu_machine": "esp32s3",
+   "mcu": "ESP32-S3",
+   "input_only": [],
+   "strapping": [
+    0,
+    3,
+    45,
+    46
+   ],
+   "led_pins": [
+    13
+   ],
+   "onboard_i2c": {
+    "0x36": "MAX17048 battery monitor",
+    "0x0B": "LC709203F battery monitor (older boards)"
+   },
+   "wireless_ma": 250,
+   "psram": false
+  }
+ ],
+ "parts": [
+  {
+   "id": "oled-1.3",
+   "kind": "display",
+   "does": "1.3 inch 128x64 white OLED screen for text, numbers and simple graphics",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 938,
+    "name": "Monochrome 1.3\" 128x64 OLED graphic display - STEMMA QT / Qwiic",
+    "url": "https://www.adafruit.com/product/938",
+    "price_usd": 19.95,
+    "in_stock": true,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 60,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "mount": "lid",
+   "face": "bottom",
+   "standoff_mm": 3.0,
+   "i2c": [
+    "0x3D",
+    "0x3C"
+   ],
+   "i2c_how": "close the address jumper on the back of the board",
+   "driver": "ssd1306",
+   "size_mm": [
+    35.56,
+    33.02
+   ],
+   "holes": [
+    [
+     2.54,
+     2.54,
+     2.5
+    ],
+    [
+     2.54,
+     30.48,
+     2.5
+    ],
+    [
+     33.02,
+     2.54,
+     2.5
+    ],
+    [
+     33.02,
+     30.48,
+     2.5
+    ]
+   ],
+   "qt": [
+    {
+     "at": [
+      2.54,
+      16.51
+     ],
+     "side": "left"
+    },
+    {
+     "at": [
+      33.02,
+      16.51
+     ],
+     "side": "right"
+    }
+   ],
+   "tall": [
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      0.254,
+      13.11,
+      5.829,
+      19.91
+     ],
+     "tall_mm": 3.0
+    },
+    {
+     "name": "UG-2864HSWEG01",
+     "side": "bottom",
+     "box": [
+      0.53,
+      5.073,
+      35.03,
+      28.073
+     ],
+     "tall_mm": 2.6
+    },
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      29.731,
+      13.11,
+      35.306,
+      19.91
+     ],
+     "tall_mm": 3.0
+    }
+   ],
+   "height_basis": "component heights are allowances; footprints are from the board file",
+   "source": {
+    "repo": "https://github.com/adafruit/Adafruit-1.3inch-128x64-Mono-OLED-PCB",
+    "commit": "02c953af3a9c7c53d0c33faaa98a8aa1bffca5be",
+    "file": "Adafruit 1.3in 128x64 OLED STEMMA QT.brd",
+    "sha256": "72d99dc9f01c49627118bfe6c99eacb47e53f53da4530d2bff626d753e065722"
+   },
+   "opening": {
+    "shape": "rect",
+    "min": [
+     3.08,
+     11.273
+    ],
+    "max": [
+     32.48,
+     25.973
+    ]
+   }
+  },
+  {
+   "id": "oled-0.96",
+   "kind": "display",
+   "does": "0.96 inch 128x64 white OLED screen for small readouts",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 326,
+    "name": "Monochrome 0.96\" 128x64 OLED Graphic Display - STEMMA QT",
+    "url": "https://www.adafruit.com/product/326",
+    "price_usd": 17.5,
+    "in_stock": true,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 60,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "mount": "lid",
+   "face": "bottom",
+   "standoff_mm": 3.0,
+   "i2c": [
+    "0x3D",
+    "0x3C"
+   ],
+   "i2c_how": "close the address jumper on the back of the board",
+   "driver": "ssd1306",
+   "size_mm": [
+    29.21,
+    31.75
+   ],
+   "holes": [
+    [
+     2.54,
+     2.54,
+     2.5
+    ],
+    [
+     2.54,
+     29.21,
+     2.5
+    ],
+    [
+     26.67,
+     2.54,
+     2.5
+    ],
+    [
+     26.67,
+     29.21,
+     2.5
+    ]
+   ],
+   "qt": [
+    {
+     "at": [
+      2.54,
+      16.51
+     ],
+     "side": "left"
+    },
+    {
+     "at": [
+      26.67,
+      16.51
+     ],
+     "side": "right"
+    }
+   ],
+   "tall": [
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      0.254,
+      13.11,
+      5.829,
+      19.91
+     ],
+     "tall_mm": 3.0
+    },
+    {
+     "name": "UG-2864HSWEG01",
+     "side": "bottom",
+     "box": [
+      1.255,
+      5.073,
+      27.958,
+      26.933
+     ],
+     "tall_mm": 2.6
+    },
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      23.381,
+      13.11,
+      28.956,
+      19.91
+     ],
+     "tall_mm": 3.0
+    }
+   ],
+   "height_basis": "component heights are allowances; footprints are from the board file",
+   "source": {
+    "repo": "https://github.com/adafruit/Adafruit-128x64-Monochrome-OLED-PCB",
+    "commit": "51ef8e242dcf460d5effc298d8565110624e6b23",
+    "file": "Adafruit 0.96in 128x64 OLED STEMMA QT.brd",
+    "sha256": "0f3edce362179e1520a71fe477d631187fbc6f914fc569b8ba39931fe741d617"
+   },
+   "opening": {
+    "shape": "rect",
+    "min": [
+     3.733,
+     13.969
+    ],
+    "max": [
+     25.477,
+     24.833
+    ]
+   }
+  },
+  {
+   "id": "knob",
+   "kind": "input",
+   "does": "Endless rotary knob with push button",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 5880,
+    "name": "Adafruit I2C Stemma QT Rotary Encoder Breakout with Encoder",
+    "url": "https://www.adafruit.com/product/5880",
+    "price_usd": 7.95,
+    "in_stock": true,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 40,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "mount": "lid",
+   "face": "bottom",
+   "standoff_mm": 7.2,
+   "i2c": [
+    "0x36",
+    "0x37",
+    "0x38",
+    "0x39",
+    "0x3A",
+    "0x3B",
+    "0x3C",
+    "0x3D"
+   ],
+   "i2c_how": "solder the A0/A1/A2 jumpers on the back (binary offset from 0x36)",
+   "driver": "seesaw_encoder",
+   "size_mm": [
+    25.4,
+    25.4
+   ],
+   "holes": [
+    [
+     2.54,
+     2.54,
+     2.5
+    ],
+    [
+     2.54,
+     22.86,
+     2.5
+    ],
+    [
+     22.86,
+     2.54,
+     2.5
+    ],
+    [
+     22.86,
+     22.86,
+     2.5
+    ]
+   ],
+   "qt": [
+    {
+     "at": [
+      22.86,
+      12.7
+     ],
+     "side": "right"
+    },
+    {
+     "at": [
+      2.54,
+      12.7
+     ],
+     "side": "left"
+    }
+   ],
+   "tall": [
+    {
+     "name": "SW1",
+     "side": "bottom",
+     "box": [
+      9.279,
+      1.195,
+      15.032,
+      4.072
+     ],
+     "tall_mm": 7.0
+    },
+    {
+     "name": "SW1",
+     "side": "bottom",
+     "box": [
+      6.403,
+      4.072,
+      17.908,
+      6.948
+     ],
+     "tall_mm": 7.0
+    },
+    {
+     "name": "SW1",
+     "side": "bottom",
+     "box": [
+      3.527,
+      6.948,
+      20.784,
+      9.824
+     ],
+     "tall_mm": 7.0
+    },
+    {
+     "name": "SW1",
+     "side": "bottom",
+     "box": [
+      1.195,
+      9.824,
+      23.66,
+      12.7
+     ],
+     "tall_mm": 7.0
+    },
+    {
+     "name": "SW1",
+     "side": "bottom",
+     "box": [
+      1.74,
+      12.7,
+      24.205,
+      15.576
+     ],
+     "tall_mm": 7.0
+    },
+    {
+     "name": "SW1",
+     "side": "bottom",
+     "box": [
+      4.616,
+      15.576,
+      21.873,
+      18.452
+     ],
+     "tall_mm": 7.0
+    },
+    {
+     "name": "SW1",
+     "side": "bottom",
+     "box": [
+      7.492,
+      18.452,
+      18.997,
+      21.328
+     ],
+     "tall_mm": 7.0
+    },
+    {
+     "name": "SW1",
+     "side": "bottom",
+     "box": [
+      10.368,
+      21.328,
+      16.121,
+      24.205
+     ],
+     "tall_mm": 7.0
+    },
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      19.571,
+      9.3,
+      25.146,
+      16.1
+     ],
+     "tall_mm": 3.0
+    },
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      0.254,
+      9.3,
+      5.829,
+      16.1
+     ],
+     "tall_mm": 3.0
+    }
+   ],
+   "height_basis": "component heights are allowances; footprints are from the board file",
+   "source": {
+    "repo": "https://github.com/adafruit/Adafruit-I2C-QT-Rotary-Encoder-PCB",
+    "commit": "4b82c1319140e0073adc97d5ef1c0a3ff99b5923",
+    "file": "Adafruit I2C QT Rotary Encoder.brd",
+    "sha256": "483f2206f4e19127362d340a6546160befb9e214d98e3efa5e9222d502139ab2"
+   },
+   "opening": {
+    "shape": "round",
+    "at": [
+     12.7,
+     12.7
+    ],
+    "diameter_mm": 7.6
+   }
+  },
+  {
+   "id": "light",
+   "kind": "sensor",
+   "does": "Measures ambient light in lux",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 4162,
+    "name": "Adafruit VEML7700 Lux Sensor - I2C Light Sensor",
+    "url": "https://www.adafruit.com/product/4162",
+    "price_usd": 4.95,
+    "in_stock": true,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 5,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "mount": "lid",
+   "face": "top",
+   "standoff_mm": 3.6,
+   "i2c": [
+    "0x10"
+   ],
+   "driver": "veml7700",
+   "size_mm": [
+    25.4,
+    17.78
+   ],
+   "holes": [
+    [
+     2.54,
+     2.54,
+     2.5
+    ],
+    [
+     2.54,
+     15.24,
+     2.5
+    ],
+    [
+     22.86,
+     2.54,
+     2.5
+    ],
+    [
+     22.86,
+     15.24,
+     2.5
+    ]
+   ],
+   "qt": [
+    {
+     "at": [
+      22.733,
+      8.89
+     ],
+     "side": "right"
+    },
+    {
+     "at": [
+      2.667,
+      8.89
+     ],
+     "side": "left"
+    }
+   ],
+   "tall": [
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      19.444,
+      5.49,
+      25.019,
+      12.29
+     ],
+     "tall_mm": 3.0
+    },
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      0.381,
+      5.49,
+      5.956,
+      12.29
+     ],
+     "tall_mm": 3.0
+    }
+   ],
+   "height_basis": "component heights are allowances; footprints are from the board file",
+   "source": {
+    "repo": "https://github.com/adafruit/Adafruit-VEML7700-PCB",
+    "commit": "ab489f03c957f681ed0161fc6d2b786956556e23",
+    "file": "Adafruit VEML7700 STEMMA QT.brd",
+    "sha256": "f0532da9153b4f03c503f11ee45e7aed5bac59d63889db30cec4acafd13211f9"
+   },
+   "opening": {
+    "shape": "round",
+    "at": [
+     12.7,
+     13.716
+    ],
+    "diameter_mm": 8.0
+   }
+  },
+  {
+   "id": "gesture",
+   "kind": "sensor",
+   "does": "Detects hand proximity and swipes within about 10 to 20 cm, also colour and light",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 3595,
+    "name": "Adafruit APDS9960 Proximity, Light, RGB, and Gesture Sensor",
+    "url": "https://www.adafruit.com/product/3595",
+    "price_usd": 7.5,
+    "in_stock": true,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 20,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "mount": "lid",
+   "face": "top",
+   "standoff_mm": 3.6,
+   "i2c": [
+    "0x39"
+   ],
+   "driver": "apds9960",
+   "size_mm": [
+    25.4,
+    17.78
+   ],
+   "holes": [
+    [
+     2.54,
+     2.54,
+     2.5
+    ],
+    [
+     2.54,
+     15.24,
+     2.5
+    ],
+    [
+     22.86,
+     2.54,
+     2.5
+    ],
+    [
+     22.86,
+     15.24,
+     2.5
+    ]
+   ],
+   "qt": [
+    {
+     "at": [
+      22.86,
+      8.89
+     ],
+     "side": "right"
+    },
+    {
+     "at": [
+      2.54,
+      8.89
+     ],
+     "side": "left"
+    }
+   ],
+   "tall": [
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      19.571,
+      5.49,
+      25.146,
+      12.29
+     ],
+     "tall_mm": 3.0
+    },
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      0.254,
+      5.49,
+      5.829,
+      12.29
+     ],
+     "tall_mm": 3.0
+    }
+   ],
+   "height_basis": "component heights are allowances; footprints are from the board file",
+   "source": {
+    "repo": "https://github.com/adafruit/Adafruit-APDS9960-Breakout-PCB",
+    "commit": "23880074d26df8524399f323e016680ad82dc69f",
+    "file": "Adafruit APDS9960 Proximity Sensor.brd",
+    "sha256": "0bd352be5b63c8ccb1265c7de0fc54c573801b6ce002e8e19aa5d8aa3a542677"
+   },
+   "opening": {
+    "shape": "round",
+    "at": [
+     12.7,
+     8.89
+    ],
+    "diameter_mm": 9.0
+   }
+  },
+  {
+   "id": "distance",
+   "kind": "sensor",
+   "does": "Laser distance from about 3 cm to 4 m",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 3967,
+    "name": "Adafruit VL53L1X Time of Flight Distance Sensor - ~30 to 4000mm",
+    "url": "https://www.adafruit.com/product/3967",
+    "price_usd": 14.95,
+    "in_stock": false,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 40,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "mount": "lid",
+   "face": "top",
+   "standoff_mm": 3.6,
+   "i2c": [
+    "0x29"
+   ],
+   "driver": "vl53l1x",
+   "size_mm": [
+    25.4,
+    17.78
+   ],
+   "holes": [
+    [
+     2.54,
+     2.54,
+     2.5
+    ],
+    [
+     2.54,
+     15.24,
+     2.5
+    ],
+    [
+     22.86,
+     2.54,
+     2.5
+    ],
+    [
+     22.86,
+     15.24,
+     2.5
+    ]
+   ],
+   "qt": [
+    {
+     "at": [
+      22.733,
+      8.89
+     ],
+     "side": "right"
+    },
+    {
+     "at": [
+      2.667,
+      8.89
+     ],
+     "side": "left"
+    }
+   ],
+   "tall": [
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      19.444,
+      5.49,
+      25.019,
+      12.29
+     ],
+     "tall_mm": 3.0
+    },
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      0.381,
+      5.49,
+      5.956,
+      12.29
+     ],
+     "tall_mm": 3.0
+    }
+   ],
+   "height_basis": "component heights are allowances; footprints are from the board file",
+   "source": {
+    "repo": "https://github.com/adafruit/Adafruit-VL53L1X-PCB",
+    "commit": "e2a85759d3b85907b3c2422f3c140d6bb45390d7",
+    "file": "Adafruit VL53L1X.brd",
+    "sha256": "592e231f3c91e05bf92ff5940062d8f59d4b8f6984e1db51e58a6d60c5faf6d4"
+   },
+   "opening": {
+    "shape": "round",
+    "at": [
+     12.7,
+     8.89
+    ],
+    "diameter_mm": 9.0
+   }
+  },
+  {
+   "id": "uv",
+   "kind": "sensor",
+   "does": "Measures ultraviolet light",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 4831,
+    "name": "Adafruit LTR390 UV Light Sensor - STEMMA QT / Qwiic",
+    "url": "https://www.adafruit.com/product/4831",
+    "price_usd": 4.95,
+    "in_stock": true,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 5,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "mount": "lid",
+   "face": "top",
+   "standoff_mm": 3.6,
+   "i2c": [
+    "0x53"
+   ],
+   "driver": "ltr390",
+   "size_mm": [
+    25.4,
+    17.78
+   ],
+   "holes": [
+    [
+     2.54,
+     2.54,
+     2.5
+    ],
+    [
+     2.54,
+     15.24,
+     2.5
+    ],
+    [
+     22.86,
+     2.54,
+     2.5
+    ],
+    [
+     22.86,
+     15.24,
+     2.5
+    ]
+   ],
+   "qt": [
+    {
+     "at": [
+      22.733,
+      8.89
+     ],
+     "side": "right"
+    },
+    {
+     "at": [
+      2.667,
+      8.89
+     ],
+     "side": "left"
+    }
+   ],
+   "tall": [
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      19.444,
+      5.49,
+      25.019,
+      12.29
+     ],
+     "tall_mm": 3.0
+    },
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      0.381,
+      5.49,
+      5.956,
+      12.29
+     ],
+     "tall_mm": 3.0
+    }
+   ],
+   "height_basis": "component heights are allowances; footprints are from the board file",
+   "source": {
+    "repo": "https://github.com/adafruit/Adafruit-LTR390-PCB",
+    "commit": "0f4656c2b2c2da7860b5a74977b89a8c39999581",
+    "file": "Adafruit_LTR390.brd",
+    "sha256": "4921eb471e06bf0dd4f280b84e1d7253ec15e1702759466929fdff3443cbe945"
+   },
+   "opening": {
+    "shape": "round",
+    "at": [
+     12.7,
+     8.89
+    ],
+    "diameter_mm": 9.0
+   }
+  },
+  {
+   "id": "climate",
+   "kind": "sensor",
+   "does": "Temperature and humidity",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 4885,
+    "name": "Adafruit Sensirion SHT40 Temperature & Humidity Sensor",
+    "url": "https://www.adafruit.com/product/4885",
+    "price_usd": 5.95,
+    "in_stock": true,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 5,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "mount": "base",
+   "face": "top",
+   "i2c": [
+    "0x44"
+   ],
+   "vent": true,
+   "driver": "sht4x",
+   "size_mm": [
+    25.4,
+    17.78
+   ],
+   "holes": [
+    [
+     2.54,
+     2.54,
+     2.5
+    ],
+    [
+     2.54,
+     15.24,
+     2.5
+    ],
+    [
+     22.86,
+     2.54,
+     2.5
+    ],
+    [
+     22.86,
+     15.24,
+     2.5
+    ]
+   ],
+   "qt": [
+    {
+     "at": [
+      22.733,
+      8.89
+     ],
+     "side": "right"
+    },
+    {
+     "at": [
+      2.667,
+      8.89
+     ],
+     "side": "left"
+    }
+   ],
+   "tall": [
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      19.444,
+      5.49,
+      25.019,
+      12.29
+     ],
+     "tall_mm": 3.0
+    },
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      0.381,
+      5.49,
+      5.956,
+      12.29
+     ],
+     "tall_mm": 3.0
+    }
+   ],
+   "height_basis": "component heights are allowances; footprints are from the board file",
+   "source": {
+    "repo": "https://github.com/adafruit/Adafruit-SHT40-PCB",
+    "commit": "40fe2b3aca1aaa3b2185d3d138e77d5b043a56e1",
+    "file": "Adafruit SHT40.brd",
+    "sha256": "12c22005af4be4e02a641ffa918ae4aa0d361d990f1ce3b314d49c004b534850"
+   }
+  },
+  {
+   "id": "co2",
+   "kind": "sensor",
+   "does": "True CO2 in ppm, plus temperature and humidity",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 5190,
+    "name": "Adafruit SCD-41 - True CO2 Temperature and Humidity Sensor",
+    "url": "https://www.adafruit.com/product/5190",
+    "price_usd": 49.95,
+    "in_stock": true,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 205,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "mount": "base",
+   "face": "top",
+   "i2c": [
+    "0x62"
+   ],
+   "vent": true,
+   "driver": "scd4x",
+   "size_mm": [
+    25.4,
+    22.86
+   ],
+   "holes": [
+    [
+     2.54,
+     2.54,
+     3.0
+    ],
+    [
+     2.54,
+     20.32,
+     3.0
+    ],
+    [
+     22.86,
+     2.54,
+     3.0
+    ],
+    [
+     22.86,
+     20.32,
+     3.0
+    ]
+   ],
+   "qt": [
+    {
+     "at": [
+      22.86,
+      11.43
+     ],
+     "side": "right"
+    },
+    {
+     "at": [
+      2.54,
+      11.43
+     ],
+     "side": "left"
+    }
+   ],
+   "tall": [
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      19.571,
+      8.03,
+      25.146,
+      14.83
+     ],
+     "tall_mm": 3.0
+    },
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      0.254,
+      8.03,
+      5.829,
+      14.83
+     ],
+     "tall_mm": 3.0
+    },
+    {
+     "name": "SCD-41",
+     "side": "top",
+     "box": [
+      7.7,
+      7.192,
+      17.7,
+      17.192
+     ],
+     "tall_mm": 8.0
+    }
+   ],
+   "height_basis": "component heights are allowances; footprints are from the board file",
+   "source": {
+    "repo": "https://github.com/adafruit/Adafruit-SCD-4x-PCB",
+    "commit": "c83995482b4c830a835caef158e6196a507025b3",
+    "file": "Adafruit SCD-41.brd",
+    "sha256": "ff2209c94618f266f03a1f8fcde63c90703752aaea600e6d5fa7c5a4af365881"
+   }
+  },
+  {
+   "id": "clock",
+   "kind": "time",
+   "does": "Keeps accurate time without internet. Needs a CR1220 coin cell to survive power loss",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 5188,
+    "name": "Adafruit DS3231 Precision RTC - STEMMA QT",
+    "url": "https://www.adafruit.com/product/5188",
+    "price_usd": 13.95,
+    "in_stock": true,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 5,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "mount": "base",
+   "face": "bottom",
+   "i2c": [
+    "0x68"
+   ],
+   "driver": "ds3231",
+   "size_mm": [
+    25.4,
+    17.78
+   ],
+   "holes": [
+    [
+     2.54,
+     15.24,
+     3.0
+    ],
+    [
+     22.86,
+     15.24,
+     3.0
+    ]
+   ],
+   "qt": [
+    {
+     "at": [
+      22.86,
+      8.89
+     ],
+     "side": "right"
+    },
+    {
+     "at": [
+      2.54,
+      8.89
+     ],
+     "side": "left"
+    }
+   ],
+   "tall": [
+    {
+     "name": "CR1220",
+     "side": "bottom",
+     "box": [
+      2.54,
+      4.191,
+      22.86,
+      17.399
+     ],
+     "tall_mm": 5.5
+    },
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      19.571,
+      5.49,
+      25.146,
+      12.29
+     ],
+     "tall_mm": 3.0
+    },
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      0.254,
+      5.49,
+      5.829,
+      12.29
+     ],
+     "tall_mm": 3.0
+    }
+   ],
+   "height_basis": "component heights are allowances; footprints are from the board file",
+   "source": {
+    "repo": "https://github.com/adafruit/Adafruit-DS3231-Precision-RTC-Breakout-PCB",
+    "commit": "1d60495b54bd6ff8fa4d5acca7a6e1c1a317cfe1",
+    "file": "Adafruit DS3231 STEMMA QT.brd",
+    "sha256": "01c08bf96b77df0f2d026300c720540c41a7fdcb7ada94f49740bf9476c94a7d"
+   }
+  },
+  {
+   "id": "motion",
+   "kind": "sensor",
+   "does": "Tilt, shake and rotation (accelerometer and gyroscope)",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 4438,
+    "name": "Adafruit LSM6DSOX 6 DoF Accelerometer and Gyroscope",
+    "url": "https://www.adafruit.com/product/4438",
+    "price_usd": 11.95,
+    "in_stock": false,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 5,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "mount": "base",
+   "face": "top",
+   "i2c": [
+    "0x6A",
+    "0x6B"
+   ],
+   "i2c_how": "close the address jumper on the back of the board",
+   "driver": "lsm6dsox",
+   "size_mm": [
+    25.4,
+    17.78
+   ],
+   "holes": [
+    [
+     2.54,
+     15.24,
+     2.5
+    ],
+    [
+     22.86,
+     15.24,
+     2.5
+    ]
+   ],
+   "qt": [
+    {
+     "at": [
+      22.86,
+      8.89
+     ],
+     "side": "right"
+    },
+    {
+     "at": [
+      2.54,
+      8.89
+     ],
+     "side": "left"
+    }
+   ],
+   "tall": [
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      19.571,
+      5.49,
+      25.146,
+      12.29
+     ],
+     "tall_mm": 3.0
+    },
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      0.254,
+      5.49,
+      5.829,
+      12.29
+     ],
+     "tall_mm": 3.0
+    }
+   ],
+   "height_basis": "component heights are allowances; footprints are from the board file",
+   "source": {
+    "repo": "https://github.com/adafruit/Adafruit-LSM6DSOX-PCB",
+    "commit": "2f8372998857cde1470a07d5a6ed3c48e8dea019",
+    "file": "Adafruit_LSM6DSOX.brd",
+    "sha256": "42b56029ffb6dddc04ed11b2173ebecbe7d558b3489007661546e2276abea58a"
+   }
+  },
+  {
+   "id": "tilt",
+   "kind": "sensor",
+   "does": "Tilt, tap and shake (accelerometer, low cost)",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 2809,
+    "name": "Adafruit LIS3DH Triple-Axis Accelerometer (+-2g/4g/8g/16g)",
+    "url": "https://www.adafruit.com/product/2809",
+    "price_usd": 4.95,
+    "in_stock": true,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 5,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "mount": "base",
+   "face": "top",
+   "i2c": [
+    "0x18",
+    "0x19"
+   ],
+   "i2c_how": "connect the SDO pin to 3V",
+   "driver": "lis3dh",
+   "size_mm": [
+    17.78,
+    25.4
+   ],
+   "holes": [
+    [
+     2.54,
+     2.54,
+     2.5
+    ],
+    [
+     2.54,
+     22.86,
+     2.5
+    ],
+    [
+     15.24,
+     2.54,
+     2.5
+    ],
+    [
+     15.24,
+     22.86,
+     2.5
+    ]
+   ],
+   "qt": [
+    {
+     "at": [
+      8.89,
+      22.86
+     ],
+     "side": "top"
+    },
+    {
+     "at": [
+      8.89,
+      2.54
+     ],
+     "side": "bottom"
+    }
+   ],
+   "tall": [
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      5.49,
+      19.571,
+      12.29,
+      25.146
+     ],
+     "tall_mm": 3.0
+    },
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      5.49,
+      0.254,
+      12.29,
+      5.829
+     ],
+     "tall_mm": 3.0
+    }
+   ],
+   "height_basis": "component heights are allowances; footprints are from the board file",
+   "source": {
+    "repo": "https://github.com/adafruit/Adafruit-LIS3DH-Breakout-PCB",
+    "commit": "f5f3e1b33fec19a56b2c14c69bb1b97c1c4f2861",
+    "file": "Adafruit LIS3DH.brd",
+    "sha256": "03ae0f643a10cde2a20468fbc716cbca3c4fd3d74e87913ea638f4fb324686e3"
+   }
+  },
+  {
+   "id": "haptic",
+   "kind": "output",
+   "does": "Drives a small vibration motor with click and buzz effects. Motor sold separately",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 2305,
+    "name": "Adafruit DRV2605L Haptic Motor Controller - STEMMA QT / Qwiic",
+    "url": "https://www.adafruit.com/product/2305",
+    "price_usd": 7.95,
+    "in_stock": true,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 150,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "mount": "base",
+   "face": "top",
+   "i2c": [
+    "0x5A"
+   ],
+   "driver": "drv2605",
+   "size_mm": [
+    25.4,
+    17.78
+   ],
+   "holes": [
+    [
+     2.54,
+     2.54,
+     2.5
+    ],
+    [
+     2.54,
+     15.24,
+     2.5
+    ],
+    [
+     22.86,
+     2.54,
+     2.5
+    ],
+    [
+     22.86,
+     15.24,
+     2.5
+    ]
+   ],
+   "qt": [
+    {
+     "at": [
+      22.733,
+      8.89
+     ],
+     "side": "right"
+    },
+    {
+     "at": [
+      2.667,
+      8.89
+     ],
+     "side": "left"
+    }
+   ],
+   "tall": [
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      19.444,
+      5.49,
+      25.019,
+      12.29
+     ],
+     "tall_mm": 3.0
+    },
+    {
+     "name": "STEMMA_I2C_QT",
+     "side": "top",
+     "box": [
+      0.381,
+      5.49,
+      5.956,
+      12.29
+     ],
+     "tall_mm": 3.0
+    }
+   ],
+   "height_basis": "component heights are allowances; footprints are from the board file",
+   "source": {
+    "repo": "https://github.com/adafruit/Adafruit-DRV2605-PCB",
+    "commit": "78a53522699b0f0661ed8fec2f3d5eb2d617e4b0",
+    "file": "Adafruit DRV2605L STEMMA QT.brd",
+    "sha256": "b432a293b2e9a9c2d4f98ba3e9d21dc6e2374f9711554fe568b67acf4f3193b5"
+   }
+  },
+  {
+   "id": "button",
+   "kind": "input",
+   "does": "16 mm panel push button, press to act",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 1505,
+    "name": "16mm Panel Mount Momentary Pushbutton -  Black",
+    "url": "https://www.adafruit.com/product/1505",
+    "price_usd": 0.95,
+    "in_stock": true,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 1,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "mount": "panel",
+   "wired": {
+    "signal": "input_pullup",
+    "pins": [
+     "SIG",
+     "GND"
+    ]
+   },
+   "driver": "button",
+   "geometry_basis": "16 mm panel hole from the product name; 20 mm behind-panel depth and 20 mm bezel are allowances to measure",
+   "opening": {
+    "shape": "round",
+    "diameter_mm": 16.3
+   }
+  },
+  {
+   "id": "leds",
+   "kind": "output",
+   "does": "Addressable RGB LEDs on an 8-LED stick, chainable. Set count to the total number of LEDs",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 1426,
+    "name": "NeoPixel Stick - 8 x 5050 RGB LED with Integrated Drivers",
+    "url": "https://www.adafruit.com/product/1426",
+    "price_usd": 5.95,
+    "in_stock": true,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 0,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "mount": "external",
+   "wired": {
+    "signal": "neopixel",
+    "pins": [
+     "SIG",
+     "5V",
+     "GND"
+    ]
+   },
+   "driver": "neopixel",
+   "max_ma_each": 60,
+   "per_product": 8
+  },
+  {
+   "id": "presence",
+   "kind": "sensor",
+   "does": "Detects people moving (PIR), several metres range",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 189,
+    "name": "PIR (motion) sensor",
+    "url": "https://www.adafruit.com/product/189",
+    "price_usd": 9.95,
+    "in_stock": true,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 5,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "mount": "external",
+   "wired": {
+    "signal": "input",
+    "pins": [
+     "SIG",
+     "5V",
+     "GND"
+    ]
+   },
+   "driver": "pir"
+  },
+  {
+   "id": "buzzer",
+   "kind": "output",
+   "does": "Piezo buzzer for beeps and simple tunes",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 160,
+    "name": "Piezo Buzzer",
+    "url": "https://www.adafruit.com/product/160",
+    "price_usd": 1.5,
+    "in_stock": true,
+    "checked": "2027-01-01"
+   },
+   "max_ma": 5,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "mount": "external",
+   "wired": {
+    "signal": "pwm",
+    "pins": [
+     "SIG",
+     "GND"
+    ]
+   },
+   "driver": "buzzer"
+  }
+ ],
+ "extras": {
+  "cable-50": {
+   "maker": "Adafruit",
+   "pid": 4399,
+   "name": "STEMMA QT / Qwiic JST SH 4-Pin Cable - 50mm Long",
+   "url": "https://www.adafruit.com/product/4399",
+   "price_usd": 0.95,
+   "in_stock": true,
+   "checked": "2027-01-01"
+  },
+  "cable-100": {
+   "maker": "Adafruit",
+   "pid": 4210,
+   "name": "STEMMA QT / Qwiic JST SH 4-pin Cable - 100mm Long",
+   "url": "https://www.adafruit.com/product/4210",
+   "price_usd": 0.95,
+   "in_stock": true,
+   "checked": "2027-01-01"
+  },
+  "cable-200": {
+   "maker": "Adafruit",
+   "pid": 4401,
+   "name": "STEMMA QT / Qwiic JST SH 4-Pin Cable - 200mm Long",
+   "url": "https://www.adafruit.com/product/4401",
+   "price_usd": 1.25,
+   "in_stock": true,
+   "checked": "2027-01-01"
+  }
+ }
+}

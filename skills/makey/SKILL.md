@@ -1,33 +1,45 @@
 ---
 name: makey
-description: Local-first idea-to-fabrication hardware workbench skill. Guides agents through off-the-shelf module baseline evaluation, revision-safe manifest updates, independent EDA/CAD/bundle verification, measured photo-to-CAD reconstruction, offline landed cost estimation, and local slicing preview with strict safety and evidence gates.
+description: Turns an idea for a small electronic device into things a person can make, such as a printable case, tested ESP32 firmware, wiring or a circuit board, a shopping list and a build guide, each checked by real CAD, compiler, emulator, slicer and KiCad. Use when someone wants to build a gadget, sensor, display, desk toy, controller, alarm or lamp, asks for an enclosure or firmware for one, or works with makey.build.json or makey.project.json.
 ---
 
-# Makey Hardware Workbench Skill
+# Makey
 
-Use this skill whenever designing, reviewing, reconstructing, verifying, or packaging a low-voltage physical prototype with `makey` (CLI or `makey mcp`).
+Makey turns a short list of parts into a case, firmware, wiring and guide, then has real tools check them. You choose the parts and write what the device does. Makey works out addresses, pins, power, cables and geometry, so do not write those by hand.
 
-## Core Rules (Non-Negotiable)
+## Build an idea
 
-1. **Meet the maker where they are:** Always run `makey plan` (or `makey_plan`) first and compare an off-the-shelf dev-kit baseline (e.g. ESP32-C6-DevKitC-1, ESP32-S3-DevKitC-1) before justifying a custom carrier PCB.
-2. **Evidence over claims:** Never declare a design valid from inspection alone. Every change MUST be verified by `makey check` / `makey_check`, and every claim must cite the exact `EvidenceReport` `status`, `diagnostics`, `input_hashes`, and `coverage_limits`.
-3. **Respect coverage limits:** `makey check` passing offline means schematic/PCB parity, 2D net-graph pad continuity, pinned datasheet ratings, watertight mesh geometry, port clearance, RF keepout, and export freshness checks passed. It does **NOT** prove KiCad DRC (if `kicad-cli` is absent), RF/EMC compliance, or physical bench behavior.
-4. **Never guess unobservable geometry or blind board swaps:** When using `makey reconstruct`, require 3+ calibrated multi-angle views (checking `fiducial_px`/`fiducial_length_mm` against declared `scale_px_per_mm`) plus caliper measurements for all critical features and optional `.stl`/`.3mf`/`.obj`/`.step` reference comparison. If `RECON_UNOBSERVABLE_DIMENSION`, `RECON_SCALE_CALIBRATION_MISMATCH`, or `BOARD_VARIANT_MISMATCH` triggers, ask the user for the missing angle/measurement or board confirmation — never hallucinate dimensions or assume ESP32 family variants share identical footprints or USB-OTG capabilities.
-5. **Preview, revision-check, and undo:** Never overwrite `makey.project.json` blindly. Call `makey diff` -> `makey apply --expected-revision <N>` -> `makey check` -> `makey export`. Use `makey undo` if a change regresses checks.
-6. **Strict low-voltage & $0 boundary:** Makey refuses mains voltages, high-energy batteries, hazardous actuation, hidden network uploads, automated purchasing, and automated printer dispatch. Separate human approval is mandatory before ordering parts, uploading proprietary CAD to a vendor, flashing hardware, or starting a physical print.
+1. **Settle what it does.** Say back in one sentence what it senses, shows and lets someone control. Ask only if a missing answer changes the parts.
+2. **Pick parts:** `makey parts [words]`. Use the fewest that do the job. Prefer parts joined by a cable over ones that need soldering, and parts in stock.
+3. **Start in an empty folder:**
+   ```bash
+   makey new "Window Minder" --idea "Tells me when to open a window" --with screen=oled-1.3 --with air=co2 --with dial=knob
+   makey make --plan
+   ```
+   Show the person the parts, cost and notes before going further. To change the design, edit `makey.build.json` (see [references/build-file.md](references/build-file.md)).
+4. **Build:** `makey make`. The first firmware build takes several minutes.
+5. **Write the behaviour** in `firmware/src/app.cpp`. The starter only shows readings. Add `app_simulate()` to act out a typical day, so every screen and alert is exercised and pictured. Read `firmware/src/parts.h` for what each part offers. Use [references/app-code.md](references/app-code.md) for patterns and limits.
+6. **Check again:** `makey make --skip-case --skip-carrier` while working on code. At the end add `how_to_use` to `makey.build.json` and run a full `makey make`.
+7. **Look at the results.** Open `build/preview.png` and `build/firmware/screen-*.png` as images. Passing checks do not tell you that text is cut off or a layout is ugly.
+8. **Hand over** `build/guide.html`. It holds the shopping list, 3D view, print settings, wiring and assembly steps.
 
-## Standard Workflow
+With the MCP server the same steps are `makey_parts`, `makey_design`, `makey_make`, `makey_code` and `makey_view`.
 
-1. **Probe local environment & board catalog:** `makey doctor --json` (or `makey_doctor`) and `makey catalog --json` (or `makey_catalog`)
-2. **Inspect & compare alternatives:** `makey inspect --json` and `makey plan --json`
-3. **Iterate safely:**
-   - Preview edit: `makey diff --patch-json '<json>' --json`
-   - Apply with revision guard: `makey apply --expected-revision <N> --patch-json '<json>' --json`
-   - If mechanical dimensions changed: `makey sync-cad --json`
-4. **Verify independently:** `makey check --json` (fix any `EDA_*`, `CAD_*`, `BUNDLE_*`, or `SAFETY_*` errors before continuing)
-5. **Package & preview locally:**
-   - `makey export --out bundle --json`
-   - `makey estimate --quantity <qty> --json`
-   - `makey preview --json`
+## Report honestly
 
-See [references/evidence-contract.md](references/evidence-contract.md) for exact diagnostic codes and MCP tool mappings.
+- `makey make` exits 0 only if every check ran and passed. `skip` means not checked; say so. `scripts/setup-tools.sh` in the Makey repository installs missing tools.
+- Fix the cause of a failed check. Never edit generated files in `build/`, `hardware.*` or `parts.h`; they are replaced each time.
+- The emulator feeds your program made-up readings. It proves the program starts and runs, not that a sensor works. Nobody has built the device yet, so say that.
+- Prices and stock are a dated snapshot.
+
+## Limits
+
+- USB-powered, low-voltage devices only. Refuse mains power, heaters, motors that can hurt someone, medical or safety uses, and bare lithium cells.
+- Never order, upload, print or flash without the person asking for that step.
+- The case is a flat box and everything that looks, shows or turns is on its lid. If a sensor must face a person, say how to stand the box up.
+- LEDs, the presence sensor and the buzzer sit outside the case on wires, with no holder.
+- If no part fits, say so and offer the nearest thing that works. Do not invent a part.
+
+## Other jobs
+
+For hand-written KiCad boards (`makey.project.json`), checking existing files, or measuring an object from photos, read [references/project-checks.md](references/project-checks.md). Its codes are in [references/evidence-contract.md](references/evidence-contract.md).

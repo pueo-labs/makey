@@ -10,8 +10,8 @@ use makey_core::{
     },
     sandbox::ProjectSandbox,
     schema::{
-        CheckStatus, EvidenceReport, MANIFEST_FILENAME, ProjectManifest, SCHEMA_VERSION, Severity,
-        sha256_bytes,
+        CheckStatus, Diagnostic, EvidenceReport, MANIFEST_FILENAME, ProjectManifest,
+        SCHEMA_VERSION, Severity, sha256_bytes,
     },
 };
 use serde::Serialize;
@@ -229,6 +229,13 @@ fn aperture_failure_code(report: &EvidenceReport, name: &str) -> Option<String> 
         .map(|d| d.code.clone())
 }
 
+/// Anything that makes the measured geometry wrong. A case that cannot be
+/// opened is still drawn correctly; the card says so in its heading.
+fn is_cad_fault(d: &Diagnostic) -> bool {
+    d.severity == Severity::Error
+        || (d.code.starts_with("CAD_") && d.code != "CAD_ENCLOSURE_CANNOT_OPEN")
+}
+
 fn inspect_with_options(
     report: &EvidenceReport,
     manifest: &ProjectManifest,
@@ -240,14 +247,11 @@ fn inspect_with_options(
 ) -> Fallible<(String, EnclosureCardSummary)> {
     let manifest_sha = sha256_bytes(manifest_bytes);
     let stl_sha = sha256_bytes(stl_bytes);
-    let has_cad_error = report
-        .diagnostics
-        .iter()
-        .any(|d| d.severity == Severity::Error || d.code.starts_with("CAD_"));
+    let has_cad_error = report.diagnostics.iter().any(is_cad_fault);
     let status_allowed = if opts.show_diagnostics {
-        matches!(report.status, CheckStatus::Pass | CheckStatus::Fail)
+        report.structure_ok() || report.status == CheckStatus::Fail
     } else {
-        report.status == CheckStatus::Pass && !has_cad_error
+        report.structure_ok() && !has_cad_error
     };
     if report.command != "check"
         || report.schema_version != SCHEMA_VERSION
@@ -395,7 +399,7 @@ fn inspect_with_options(
     let cad_diags: Vec<String> = report
         .diagnostics
         .iter()
-        .filter(|d| d.code.starts_with("CAD_") || d.severity == Severity::Error)
+        .filter(|d| is_cad_fault(d))
         .map(|d| d.code.clone())
         .collect();
     let cad_diag_messages: Vec<String> = report
@@ -553,6 +557,8 @@ fn inspect_with_options(
     let safe_id = xml_escape(&manifest.project_id);
     let header_status = if is_failed {
         "VERIFIER FAILED - DO NOT FABRICATE | Physical fit unknown"
+    } else if report.status == CheckStatus::Warn {
+        "CANNOT BE BUILT AS IS | Physical fit unknown"
     } else {
         "Physical fit unknown"
     };
@@ -560,7 +566,7 @@ fn inspect_with_options(
     let findings_heading = if is_failed {
         "Verifier aperture clearance diagnostics (report.json status=fail)"
     } else {
-        "Verified aperture clearance findings (from report.json, status=pass)"
+        "Verified aperture clearance findings (from report.json)"
     };
     let legend_tail = if is_failed {
         "dashed green = pass  /  crossed red = verifier FAIL"
@@ -736,10 +742,11 @@ fn inspect_with_options(
 }
 
 fn build_enclosure_document(summary: &EnclosureCardSummary) -> CardDocument {
-    let is_failure =
-        summary.report_status != CheckStatus::Pass || !summary.cad_diagnostic_codes.is_empty();
+    let is_failure = !summary.report_status.is_ok() || !summary.cad_diagnostic_codes.is_empty();
     let status_banner = if is_failure {
         "VERIFIER FAILED - DO NOT FABRICATE | Physical fit unknown".to_string()
+    } else if summary.report_status == CheckStatus::Warn {
+        "Verifier status: Warn, cannot be built as is | Physical fit unknown".to_string()
     } else {
         "Verifier status: Pass | Physical fit unknown".to_string()
     };
@@ -1124,7 +1131,7 @@ mod tests {
             &ws,
         );
         let report = run_check(&ProjectSandbox::new(&ws)?)?;
-        assert_eq!(report.status, CheckStatus::Pass, "{:?}", report.diagnostics);
+        assert!(report.structure_ok(), "{:?}", report.diagnostics);
         fs::write(ws.join("report.json"), serde_json::to_vec(&report)?)?;
 
         let svg = render(&ws)?;
@@ -1188,7 +1195,7 @@ mod tests {
             &ws,
         );
         let report = run_check(&ProjectSandbox::new(&ws)?)?;
-        assert_eq!(report.status, CheckStatus::Pass, "{:?}", report.diagnostics);
+        assert!(report.structure_ok(), "{:?}", report.diagnostics);
         fs::write(ws.join("report.json"), serde_json::to_vec(&report)?)?;
 
         let svg = render(&ws)?;
@@ -1297,7 +1304,7 @@ mod tests {
         fs::write(ws.join("cad/enclosure.3mf"), orig_3mf)?;
 
         for mutate in [
-            |r: &mut EvidenceReport| r.status = CheckStatus::Warn,
+            |r: &mut EvidenceReport| r.diagnostics[0].code = "SOME_OTHER_WARNING".to_string(),
             |r: &mut EvidenceReport| r.status = CheckStatus::Blocked,
             |r: &mut EvidenceReport| r.command = "reconstruct".to_string(),
             |r: &mut EvidenceReport| r.project_revision += 1,
@@ -1332,7 +1339,7 @@ mod tests {
             &ws,
         );
         let report = run_check(&ProjectSandbox::new(&ws)?)?;
-        assert_eq!(report.status, CheckStatus::Pass, "{:?}", report.diagnostics);
+        assert!(report.structure_ok(), "{:?}", report.diagnostics);
         fs::write(ws.join("report.json"), serde_json::to_vec(&report)?)?;
 
         let opts = RenderOptions {
@@ -1477,12 +1484,7 @@ mod tests {
                 sync.diagnostics
             );
             let report = run_check(&sb)?;
-            assert_eq!(
-                report.status,
-                CheckStatus::Pass,
-                "{label}: {:?}",
-                report.diagnostics
-            );
+            assert!(report.structure_ok(), "{label}: {:?}", report.diagnostics);
             fs::write(ws.join("report.json"), serde_json::to_vec(&report)?)?;
 
             let opts = RenderOptions {
