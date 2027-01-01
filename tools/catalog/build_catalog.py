@@ -64,7 +64,7 @@ CURATED = {
         mount="base", face="top", max_ma=205, i2c=["0x62"], vent=True, tall_mm=8.0, driver="scd4x"),
     "clock": dict(pid=5188, repo="Adafruit-DS3231-Precision-RTC-Breakout-PCB", brd="Adafruit DS3231 STEMMA QT.brd",
         kind="time", does="Keeps accurate time without internet. Needs a CR1220 coin cell to survive power loss",
-        mount="base", face="bottom", max_ma=5, i2c=["0x68"], driver="ds3231"),
+        mount="base", face="bottom", max_ma=5, i2c=["0x68"], driver="ds3231", also=["coin-cell"]),
     "motion": dict(pid=4438, repo="Adafruit-LSM6DSOX-PCB", brd="Adafruit_LSM6DSOX.brd",
         kind="sensor", does="Tilt, shake and rotation (accelerometer and gyroscope)",
         mount="base", face="top", max_ma=5, i2c=["0x6A", "0x6B"], i2c_how="close the address jumper on the back of the board", driver="lsm6dsox"),
@@ -80,7 +80,8 @@ CURATED = {
         geometry_basis="16 mm panel hole from the product name; 20 mm behind-panel depth and 20 mm bezel are allowances to measure"),
     "leds": dict(pid=1426, kind="output", does="Addressable RGB LEDs on an 8-LED stick, chainable. Set count to the total number of LEDs", wired=dict(signal="neopixel", pins=["SIG", "5V", "GND"]),
         mount="external", max_ma_each=60, per_product=8, driver="neopixel"),
-    "presence": dict(pid=189, kind="sensor", does="Detects people moving (PIR), several metres range", wired=dict(signal="input", pins=["SIG", "5V", "GND"]),
+    "presence": dict(pid=189, kind="sensor", does="Detects people moving (PIR), several metres range", # Signal in the middle, as on the sensor: a plug put on backwards cannot put 5 V on its output.
+        wired=dict(signal="input", pins=["GND", "SIG", "5V"]),
         mount="external", max_ma=5, driver="pir"),
     "buzzer": dict(pid=160, kind="output", does="Piezo buzzer for beeps and simple tunes", wired=dict(signal="pwm", pins=["SIG", "GND"]),
         mount="external", max_ma=5, driver="buzzer"),
@@ -136,7 +137,7 @@ def xiao_c6(date):
             "input_only": [], "strapping": [4, 5, 8, 9, 15], "led_pins": [15], "onboard_i2c": {}, "psram": False}
 
 
-EXTRAS = {"cable-50": 4399, "cable-100": 4210, "cable-200": 4401}
+EXTRAS = {"cable-50": 4399, "cable-100": 4210, "cable-200": 4401, "coin-cell": 380}
 
 
 def get(url):
@@ -194,7 +195,7 @@ def connector_side(at, size):
 def entry(pid_key, spec, tmp, date):
     e = {"id": pid_key, "kind": spec.get("kind", "board"), "does": spec.get("does", ""), "product": product(spec["pid"], date),
          "max_ma": spec.get("max_ma", 0), "power_basis": "planning allowance, not a datasheet maximum"}
-    for k in ("mount", "face", "standoff_mm", "i2c", "i2c_how", "vent", "wired", "driver", "max_ma_each", "per_product", "geometry_basis"):
+    for k in ("mount", "face", "standoff_mm", "i2c", "i2c_how", "vent", "wired", "driver", "max_ma_each", "per_product", "also", "geometry_basis"):
         if k in spec:
             e[k] = spec[k]
     opening = spec.get("opening")

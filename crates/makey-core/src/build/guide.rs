@@ -102,6 +102,16 @@ pub fn shopping(d: &Design, l: &Layout, cables: &[Cable]) -> Shopping {
             );
         }
     }
+    for key in d
+        .parts
+        .iter()
+        .flat_map(|p| &p.part.also)
+        .chain(&d.board.also)
+    {
+        if let Some(p) = lib.extras.get(key) {
+            add(p, copies);
+        }
+    }
     for c in cables {
         if let Some(p) = lib.extras.get(&format!("cable-{}", c.length_mm)) {
             add(p, copies);
@@ -154,6 +164,15 @@ pub fn shopping(d: &Design, l: &Layout, cables: &[Cable]) -> Shopping {
     }
     if d.parts.iter().any(|p| p.part.wired.is_some()) {
         plain(1, "hook-up wire, 24 to 26 AWG, and solder");
+        let strips = d
+            .parts
+            .iter()
+            .filter(|p| p.part.driver == "neopixel")
+            .count();
+        if strips > 0 && !d.carrier {
+            plain(strips, "1N4001 diode, for the 5V wire of the LEDs");
+            plain(strips, "330 ohm resistor, 1/4 W, for their data wire");
+        }
     }
     Shopping {
         priced_on: lib.catalog_date.clone(),
@@ -408,13 +427,31 @@ pub fn html(g: &GuideInput) -> String {
         {
             b.push_str("<p>Buttons and piezo buzzers work either way round.</p>");
         }
+        if wired.iter().any(|p| p.part.driver == "neopixel") {
+            b.push_str("<p>LED sticks have a start and an end. Solder SIG to the pad marked DIN, never DOUT. To add a second stick, join DOUT, 5V and GND of the first to DIN, 5V and GND of the next.</p>");
+        }
+        if wired.iter().any(|p| p.part.driver == "pir") {
+            b.push_str("<p>The presence sensor's cable is usually red for 5V, yellow for SIG and black for GND. Makers differ, so read the letters on its circuit board and follow those.</p>");
+        }
+    }
+    if d.parts.iter().any(|p| p.part.driver == "ds3231") {
+        b.push_str("<p>Put the coin cell in the clock, flat side up. Without it the clock forgets the time whenever the power goes.</p>");
     }
     b.push_str("<p>Plug in USB, then load the firmware and watch it start:</p><pre>~/.local/share/makey/bin/pio run -d firmware -e board -t upload\n~/.local/share/makey/bin/pio device monitor -d firmware -e board</pre>");
+    match d.board.mcu.as_str() {
+        "ESP32-S3" => b.push_str("<p>The first time, this board has to be told to listen: hold BOOT, press and release RESET, then let go of BOOT. After that first upload, press RESET once.</p>"),
+        "ESP32-C6" => b.push_str("<p>If the upload cannot connect, unplug the board, hold its B button while plugging it in again, and retry. Press its R button afterwards.</p>"),
+        _ => {}
+    }
     b.push_str(if d.parts.is_empty() {
         "<p>It should print <code>MAKEY READY</code>.</p>"
     } else {
         "<p>Each part should print <code>ok</code>. <code>MISSING</code> means a cable, address or power problem on that part. Fix it before going on.</p>"
     });
+    b.push_str("<p>If you missed those lines, type <code>status</code> and press Enter.</p>");
+    if d.parts.iter().any(|p| p.part.driver == "ds3231") {
+        b.push_str("<p>Set the clock the same way, with your own date and time: <code>time 2027-01-31 18:30:00</code>.</p>");
+    }
     if d.copies > 1 {
         let _ = write!(
             b,
@@ -457,8 +494,13 @@ pub fn html(g: &GuideInput) -> String {
     if !screwed.is_empty() {
         let _ = write!(
             b,
-            "<li>Unplug USB. Screw {} to the posts in the base, with the USB socket facing its opening. Tighten gently; the screws cut their own thread.</li>",
-            esc(&and_list(&screwed))
+            "<li>Unplug USB. Screw {} to the posts in the base, with the USB socket facing its opening. Tighten gently; the screws cut their own thread.{}</li>",
+            esc(&and_list(&screwed)),
+            if d.carrier {
+                " One carrier screw sits under the controller: lift the controller off, fit the screws, then plug it back in."
+            } else {
+                ""
+            }
         );
     }
     let lid = owners(Home::Lid);

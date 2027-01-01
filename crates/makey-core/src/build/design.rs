@@ -394,10 +394,16 @@ fn resolve_on(lib: &Library, b: &BuildFile, board: &Part) -> MakeyResult<Design>
         }
     };
     if wired && !carrier {
-        notes.push("No carrier PCB: wires are soldered straight to the board pins. Put a 1N4001 diode in the LED strip's 5V wire and a 330 ohm resistor in its data wire.".into());
+        notes.push("No carrier PCB: wires are soldered straight to the board pins. An LED strip needs a 1N4001 diode in its 5V wire, with the band towards the LEDs, and a 330 ohm resistor in its data wire.".into());
     }
     if placed.iter().any(|p| p.part.driver == "sht4x") {
         notes.push("The controller warms the air inside the case, so room temperature will read high. Calibrate it against a known thermometer or treat it as a trend.".into());
+    }
+    if placed
+        .iter()
+        .any(|p| matches!(p.part.driver.as_str(), "veml7700" | "ltr390"))
+    {
+        notes.push("A light or UV sensor behind a hole in the lid sees only part of the sky or room, perhaps half. Compare its readings with each other, and choose thresholds with the lid on.".into());
     }
     for p in &placed {
         if matches!(p.part.driver.as_str(), "vl53l1x" | "apds9960") {

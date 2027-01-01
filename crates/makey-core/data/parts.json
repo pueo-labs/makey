@@ -2275,7 +2275,10 @@
     "commit": "1d60495b54bd6ff8fa4d5acca7a6e1c1a317cfe1",
     "file": "Adafruit DS3231 STEMMA QT.brd",
     "sha256": "01c08bf96b77df0f2d026300c720540c41a7fdcb7ada94f49740bf9476c94a7d"
-   }
+   },
+   "also": [
+    "coin-cell"
+   ]
   },
   {
    "id": "motion",
@@ -2633,9 +2636,9 @@
    "wired": {
     "signal": "input",
     "pins": [
+     "GND",
      "SIG",
-     "5V",
-     "GND"
+     "5V"
     ]
    },
    "driver": "pir"
@@ -2692,6 +2695,15 @@
    "url": "https://www.adafruit.com/product/4401",
    "price_usd": 1.25,
    "in_stock": true,
+   "checked": "2027-01-01"
+  },
+  "coin-cell": {
+   "maker": "Adafruit",
+   "pid": 380,
+   "name": "CR1220 12mm Diameter - 3V Lithium Coin Cell Battery",
+   "url": "https://www.adafruit.com/product/380",
+   "price_usd": 0.95,
+   "in_stock": false,
    "checked": "2027-01-01"
   }
  }

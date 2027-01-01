@@ -291,6 +291,51 @@ fn a_board_without_holes_or_sockets_can_still_be_a_wireless_node() {
 }
 
 #[test]
+fn a_reversed_presence_plug_cannot_put_5v_on_its_output() {
+    let p = library().part("presence").unwrap();
+    assert_eq!(p.wired.as_ref().unwrap().pins[1], "SIG");
+}
+
+#[test]
+fn the_shopping_list_has_what_the_guide_asks_for() {
+    let mut f = file("auto", &[("glow", "leds", Some(8)), ("now", "clock", None)]);
+    f.carrier = "none".into();
+    let d = design::resolve(library(), &f).unwrap();
+    let l = case::layout(&d).unwrap();
+    let s = guide::shopping(&d, &l, &guide::cables(&l).unwrap());
+    for want in ["1N4001", "330 ohm", "CR1220"] {
+        assert!(s.items.iter().any(|i| i.item.contains(want)), "{want}");
+    }
+}
+
+#[test]
+fn folders_that_can_run_build_scripts_are_refused() {
+    let dir = std::env::temp_dir().join(format!("makey-lib-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("firmware/lib/evil")).unwrap();
+    std::fs::write(
+        dir.join("makey.build.json"),
+        serde_json::to_string(&file("auto", &[("air", "co2", None)])).unwrap(),
+    )
+    .unwrap();
+    let all_off = make::Options {
+        skip_case: true,
+        skip_firmware: true,
+        skip_carrier: true,
+        progress: false,
+    };
+    let e = make::make(&dir, all_off).unwrap_err().to_string();
+    assert!(e.contains("firmware/lib"), "{e}");
+    std::fs::remove_dir_all(dir.join("firmware/lib")).unwrap();
+    make::make(&dir, all_off).unwrap();
+    let left = std::fs::read_dir(dir.join("firmware/src")).unwrap();
+    assert!(
+        left.flatten()
+            .all(|f| !f.file_name().to_string_lossy().contains("tmp"))
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn named_pictures_win_over_automatic_ones() {
     let shot = |id: &str, v: u8| (id.to_string(), vec![v; 1024]);
     let auto = make::pick_screens((0..9).map(|i| shot("screen", i)).collect());

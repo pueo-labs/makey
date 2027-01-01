@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -217,12 +218,22 @@ pub(super) fn write(path: &Path, data: &[u8]) -> MakeyResult<()> {
     if fs::read(path).is_ok_and(|old| old == data) {
         return Ok(()); // keeps timestamps, so the compiler can skip work
     }
-    let tmp = path.with_extension("makey-tmp");
-    let mut f = fs::File::create(&tmp)?;
-    f.write_all(data)?;
-    f.sync_all()?;
-    fs::rename(&tmp, path)?;
-    Ok(())
+    // A new name that must not exist yet, so a planted link is never followed.
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let tmp = path.with_extension(format!(
+        "{}-{}.makey-tmp",
+        std::process::id(),
+        COUNT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut f = fs::File::create_new(&tmp)?;
+    let done = f
+        .write_all(data)
+        .and_then(|()| f.sync_all())
+        .and_then(|()| fs::rename(&tmp, path));
+    if done.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(done?)
 }
 
 /// `build/` holds only generated files. Refuse to clear a folder that Makey
@@ -1092,7 +1103,16 @@ pub fn make(root: &Path, opts: Options) -> MakeyResult<Report> {
     let l = case::layout(&d)?;
     let cables = guide::cables(&l).map_err(MakeyError::InvalidInput)?;
     let shopping = guide::shopping(&d, &l, &cables);
-    for p in ["firmware", "firmware/src"] {
+    // PlatformIO runs build scripts it finds in these folders, even if the
+    // program never uses them.
+    for p in ["firmware/lib", "firmware/boards", "firmware/variants"] {
+        if fs::read_dir(root.join(p)).is_ok_and(|mut f| f.next().is_some()) {
+            return Err(MakeyError::InvalidInput(format!(
+                "{p} can hold scripts that run on your computer during a build. Put the code you need in firmware/src and remove {p}"
+            )));
+        }
+    }
+    for p in ["firmware", "firmware/src", "firmware/.pio"] {
         if fs::symlink_metadata(root.join(p)).is_ok_and(|m| m.file_type().is_symlink()) {
             return Err(MakeyError::InvalidInput(format!(
                 "{p} must be a plain folder, not a link"
