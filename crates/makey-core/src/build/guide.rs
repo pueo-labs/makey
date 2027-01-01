@@ -421,11 +421,7 @@ pub fn html(g: &GuideInput) -> String {
         if pi && !d.carrier {
             b.push_str("<p>The cable with four loose sockets pushes onto the 40-pin header. Pin 1 is the corner pin nearest the memory card, and the odd pins are the inner row. With the power off:</p><div class=\"scroll\"><table><tr><th>Wire</th><th>Header pin</th></tr><tr><td>red, 3.3 V</td><td>1</td></tr><tr><td>blue, SDA</td><td>3</td></tr><tr><td>yellow, SCL</td><td>5</td></tr><tr><td>black, ground</td><td>6</td></tr></table></div><p>Check red twice. On pin 2 it would put 5 V into 3.3 V parts.</p>");
         } else if pi {
-            let _ = write!(
-                b,
-                "<p>The cable with four loose sockets pushes onto connector J{}: red to 3V, black to GND, blue to SDA, yellow to SCL.</p>",
-                d.parts.iter().filter(|p| !p.wires.is_empty()).count() + 1
-            );
+            b.push_str("<p>The cable with four loose sockets pushes onto the connector marked <code>cable parts</code>: red to 3V, black to GND, blue to SDA, yellow to SCL.</p>");
         }
     }
     let wired: Vec<_> = d.parts.iter().filter(|p| !p.wires.is_empty()).collect();
@@ -452,13 +448,17 @@ pub fn html(g: &GuideInput) -> String {
         b.push_str(
             "<div class=\"scroll\"><table><tr><th>Part</th><th>Wire</th><th>Goes to</th></tr>",
         );
-        for (k, p) in wired.iter().enumerate() {
+        for p in &wired {
             for pin in p.part.wired.iter().flat_map(|w| &w.pins) {
                 let w = &p.wires[pin];
                 let to = if d.carrier && pin != "SIG" {
-                    format!("connector J{}, {pin}", k + 1)
+                    format!("connector {}, {pin}", carrier::board_label(&p.id))
                 } else if d.carrier {
-                    format!("connector J{}, {pin} (controller pin {})", k + 1, w.net)
+                    format!(
+                        "connector {}, {pin} (controller pin {})",
+                        carrier::board_label(&p.id),
+                        w.net
+                    )
                 } else if pi {
                     format!("header pin {} ({})", w.pin, w.net)
                 } else {

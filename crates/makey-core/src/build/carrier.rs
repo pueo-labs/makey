@@ -879,6 +879,11 @@ fn hole(reference: &str, at: Option<[f64; 2]>, size: f64, d: &Design) -> String 
     )
 }
 
+/// The name printed beside a connector.
+pub fn board_label(id: &str) -> String {
+    id.chars().take(12).collect()
+}
+
 fn board(d: &Design, plan: &Plan) -> String {
     let (ox, oy) = (50.0, 50.0);
     let [w, h] = plan.size;
@@ -905,7 +910,7 @@ fn board(d: &Design, plan: &Plan) -> String {
         s.push_str(&footprint(c, Some(&nets), x, y, d));
         if c.footprint.starts_with("Wires") {
             let mid = (c.body[0] + c.body[2]) / 2.0;
-            let label: String = c.value.chars().take(12).collect();
+            let label = board_label(&c.value);
             s.push_str(&text(
                 "gr_text",
                 &label,

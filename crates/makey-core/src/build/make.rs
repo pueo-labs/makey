@@ -996,6 +996,11 @@ fn make_carrier(d: &Design, dir: &Path) -> MakeyResult<Vec<Check>> {
     }
     let fab = dir.join("gerbers");
     fs::create_dir_all(&fab)?;
+    // A picture shaped like the board. KiCad draws the board 0.965 x zoom x the
+    // picture's height wide, whatever its size (measured).
+    let tall = 1260.0 * plan.size[1] / plan.size[0] + 90.0;
+    let picture_height = format!("{tall:.0}");
+    let picture_zoom = format!("{:.3}", 1260.0 / (0.965 * tall));
     let steps: [&[&str]; 4] = [
         &[
             "pcb",
@@ -1025,9 +1030,9 @@ fn make_carrier(d: &Design, dir: &Path) -> MakeyResult<Vec<Check>> {
             "--width",
             "1400",
             "--zoom",
-            "1.35",
+            &picture_zoom,
             "--height",
-            "800",
+            &picture_height,
             pcb,
         ],
         &[
