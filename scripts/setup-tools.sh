@@ -24,9 +24,9 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 # fetch URL SHA256 -> prints the local path, after checking the file
 fetch() {
   local file="$HOME_DIR/downloads/${1##*/}"
-  if ! echo "$2  $file" | sha256sum -c --quiet - 2>/dev/null; then
+  if ! echo "$2  $file" | sha256sum -c --status - 2>/dev/null; then
     curl -fL --retry 3 -o "$file.part" "$1" >&2
-    echo "$2  $file.part" | sha256sum -c --quiet - >&2 || die "checksum mismatch for $1"
+    echo "$2  $file.part" | sha256sum -c --status - || die "checksum mismatch for $1"
     mv "$file.part" "$file"
   fi
   printf '%s' "$file"
