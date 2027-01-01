@@ -271,7 +271,24 @@ pub struct EvidenceReport {
     pub data: Value,
 }
 
+/// Warnings about what hand-written test fixtures cannot be used for.
+/// Neither says that the checked structure is wrong.
+const NOT_BUILDABLE_CODES: &[&str] = &["EDA_NOT_LOADABLE_IN_KICAD", "CAD_ENCLOSURE_CANNOT_OPEN"];
+
 impl EvidenceReport {
+    /// True when nothing is wrong with the structure that was checked. The
+    /// benchmark grades this, because its fixtures were never buildable. Use
+    /// `status` to decide whether a design is fit to make.
+    pub fn structure_ok(&self) -> bool {
+        self.status == CheckStatus::Pass
+            || (self.status == CheckStatus::Warn
+                && self
+                    .diagnostics
+                    .iter()
+                    .filter(|d| d.severity != Severity::Info)
+                    .all(|d| NOT_BUILDABLE_CODES.contains(&d.code.as_str())))
+    }
+
     pub fn new(command: impl Into<String>, project_root: impl Into<String>, revision: u64) -> Self {
         Self {
             schema_version: SCHEMA_VERSION.to_string(),

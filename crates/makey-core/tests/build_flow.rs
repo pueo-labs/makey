@@ -1,0 +1,412 @@
+//! The idea-to-build flow without external tools: planning rules, layout over
+//! many random builds, generated files, and the boot and board judges.
+use makey_core::build::case::{self, Home};
+use makey_core::build::design::{self, BuildFile, Design};
+use makey_core::build::{carrier, firmware, guide, library::library, make};
+use serde_json::json;
+use std::collections::BTreeSet;
+
+fn file(board: &str, parts: &[(&str, &str, Option<u32>)]) -> BuildFile {
+    let parts: Vec<_> = parts
+        .iter()
+        .map(|(id, part, n)| {
+            let mut v = json!({"id": id, "part": part});
+            if let Some(n) = n {
+                v["count"] = json!(n);
+            }
+            v
+        })
+        .collect();
+    serde_json::from_value(json!({"name": "Test", "idea": "", "board": board, "parts": parts}))
+        .unwrap()
+}
+
+fn design(board: &str, parts: &[(&str, &str, Option<u32>)]) -> Result<Design, String> {
+    design::resolve(library(), &file(board, parts)).map_err(|e| e.to_string())
+}
+
+/// Every rule a layout must keep, checked from the outside.
+fn check_layout(d: &Design) {
+    let l = case::layout(d).unwrap();
+    let eps = 1e-6;
+    for (i, a) in l.envelopes.iter().enumerate() {
+        for k in 0..2 {
+            // The USB socket reaches into its own opening.
+            let usb = k == 0 && a.what.starts_with("USB");
+            assert!(usb || a.min[k] >= l.wall - eps, "{a:?} in the wall");
+            assert!(a.max[k] <= l.outer[k] - l.wall + eps, "{a:?} in the wall");
+        }
+        assert!(
+            a.min[2] >= l.wall - eps && a.max[2] <= l.base_h + eps,
+            "{a:?}"
+        );
+        for b in &l.envelopes[i + 1..] {
+            let hit = (0..3).all(|k| a.min[k] < b.max[k] - eps && b.min[k] < a.max[k] - eps);
+            assert!(a.owner == b.owner || !hit, "{a:?} hits {b:?}");
+        }
+    }
+    for p in &d.parts {
+        if matches!(p.part.mount.as_str(), "lid" | "base") {
+            let n = l.mounts.iter().filter(|m| m.owner == p.id).count();
+            assert_eq!(n, 4, "{} needs four supports", p.id);
+        }
+    }
+    // No post may stand where a component or another board goes.
+    for m in &l.mounts {
+        let (low, high) = match m.home {
+            case::Home::Base => (l.wall, m.seat_z),
+            case::Home::Lid => (m.seat_z, l.base_h),
+        };
+        for e in &l.envelopes {
+            let gap = |k: usize| (e.min[k] - m.at[k]).max(m.at[k] - e.max[k]).max(0.0);
+            let beside = gap(0).hypot(gap(1)) >= case::POST_OD / 2.0;
+            let apart = e.min[2] >= high - eps || e.max[2] <= low + eps;
+            assert!(beside || apart, "a post for {} hits {e:?}", m.owner);
+        }
+    }
+    guide::cables(&l).unwrap();
+}
+
+#[test]
+fn every_part_works_alone_on_every_board() {
+    for b in &library().boards {
+        for p in &library().parts {
+            let count = p.max_ma_each.map(|_| 8);
+            let d = design(&b.id, &[("thing", &p.id, count)])
+                .unwrap_or_else(|e| panic!("{} on {}: {e}", p.id, b.id));
+            check_layout(&d);
+            let fw = firmware::generate(&d);
+            assert!(fw.hardware_cpp.contains(" thing("), "{}", p.id);
+            assert!(fw.app_cpp.contains("void app_loop()"));
+        }
+    }
+}
+
+#[test]
+fn random_builds_either_fit_or_explain_themselves() {
+    let parts = &library().parts;
+    let mut seed = 0x2545_F491_u64;
+    let mut next = move |n: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) as usize % n
+    };
+    let mut built = 0;
+    for _ in 0..400 {
+        let n = 1 + next(8);
+        let picks: Vec<(String, &str, Option<u32>)> = (0..n)
+            .map(|i| {
+                let p = &parts[next(parts.len())];
+                (format!("p{i}"), p.id.as_str(), p.max_ma_each.map(|_| 8))
+            })
+            .collect();
+        let list: Vec<_> = picks.iter().map(|(a, b, c)| (a.as_str(), *b, *c)).collect();
+        match design("auto", &list) {
+            Ok(d) => {
+                check_layout(&d);
+                if d.carrier {
+                    check_carrier(&d);
+                }
+                built += 1;
+            }
+            Err(e) => assert!(
+                ["I2C_ADDRESS_CONFLICT", "POWER_BUDGET", "PINS_EXHAUSTED"]
+                    .iter()
+                    .any(|c| e.contains(c)),
+                "{e}"
+            ),
+        }
+    }
+    assert!(built > 100, "only {built} builds worked");
+}
+
+fn check_carrier(d: &Design) {
+    let p = carrier::plan(d);
+    let inside = |x: f64, y: f64| x > 1.0 && y > 1.0 && x < p.size[0] - 1.0 && y < p.size[1] - 1.0;
+    let pads: Vec<(String, [f64; 2])> = p
+        .comps
+        .iter()
+        .flat_map(|c| {
+            c.pads.iter().map(move |q| {
+                (
+                    format!("{}.{}", c.reference, q.number),
+                    [c.at[0] + q.at[0], c.at[1] + q.at[1]],
+                )
+            })
+        })
+        .collect();
+    let dist = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+    for (i, (name, at)) in pads.iter().enumerate() {
+        assert!(inside(at[0], at[1]), "{name} is off the board");
+        for h in &p.holes {
+            assert!(dist(*at, *h) > 3.0, "{name} is under a screw");
+        }
+        for (other, b) in &pads[i + 1..] {
+            assert!(dist(*at, *b) > 2.5, "{name} touches {other}");
+        }
+    }
+    let nets = carrier::expected_nets(&p);
+    for net in nets.values().collect::<BTreeSet<_>>() {
+        let n = nets.values().filter(|v| *v == net).count();
+        assert!(n >= 2, "{net} goes nowhere");
+    }
+}
+
+#[test]
+fn knob_prefers_the_board_that_needs_no_soldering() {
+    let d = design("auto", &[("knob", "knob", None)]).unwrap();
+    assert_eq!(d.board.id, "feather-esp32-v2");
+    assert!(d.parts[0].address_change.is_none());
+    let d = design("feather-esp32-s3", &[("knob", "knob", None)]).unwrap();
+    assert_ne!(d.parts[0].address.as_deref(), Some("0x36"));
+    assert!(d.parts[0].address_change.is_some());
+}
+
+#[test]
+fn addresses_never_collide_and_shortages_are_explained() {
+    let d = design("auto", &[("a", "oled-1.3", None), ("b", "oled-0.96", None)]).unwrap();
+    assert_ne!(d.parts[0].address, d.parts[1].address);
+    let three = [
+        ("a", "oled-1.3", None),
+        ("b", "oled-1.3", None),
+        ("c", "oled-1.3", None),
+    ];
+    assert!(
+        design("auto", &three)
+            .unwrap_err()
+            .contains("I2C_ADDRESS_CONFLICT")
+    );
+}
+
+#[test]
+fn inputs_avoid_unsafe_pins() {
+    for b in &library().boards {
+        let parts: Vec<(String, &str, Option<u32>)> =
+            (0..6).map(|i| (format!("b{i}"), "button", None)).collect();
+        let list: Vec<_> = parts.iter().map(|(a, b, c)| (a.as_str(), *b, *c)).collect();
+        let d = design(&b.id, &list).unwrap();
+        let mut used = BTreeSet::new();
+        for p in &d.parts {
+            let g = p.wires["SIG"].gpio.unwrap();
+            assert!(used.insert(g), "GPIO{g} used twice");
+            for bad in [&b.strapping, &b.input_only, &b.led_pins] {
+                assert!(!bad.contains(&g), "GPIO{g} on {}", b.id);
+            }
+        }
+    }
+}
+
+#[test]
+fn leds_stay_inside_the_usb_budget() {
+    let d = design("auto", &[("glow", "leds", Some(64))]).unwrap();
+    let cap = d.power.led_brightness_cap.unwrap();
+    assert!(cap < 255 && d.power.total_ma <= d.power.budget_ma);
+    assert!(
+        firmware::generate(&d)
+            .hardware_cpp
+            .contains(&format!(", 64, {cap})"))
+    );
+    assert!(
+        design("auto", &[("glow", "leds", Some(300))])
+            .unwrap_err()
+            .contains("POWER_BUDGET")
+    );
+    assert!(
+        design("auto", &[("glow", "leds", None)])
+            .unwrap_err()
+            .contains("count")
+    );
+}
+
+#[test]
+fn power_limits_follow_the_regulator_and_the_supply() {
+    let parts = [
+        ("s", "oled-1.3", None),
+        ("a", "co2", None),
+        ("d", "knob", None),
+    ];
+    assert!(design("auto", &parts).unwrap().power.total_ma <= 500.0);
+    let mut f = file("auto", &parts);
+    f.wireless = true;
+    let e = design::resolve(library(), &f).unwrap_err().to_string();
+    assert!(e.contains("regulator") && e.contains("wireless"), "{e}");
+    assert_eq!(e.matches("INVALID_INPUT").count(), 1, "{e}");
+    let d = design("auto", &[("glow", "leds", Some(32))]).unwrap();
+    assert!(d.notes.iter().any(|n| n.contains("1 A")));
+    assert_eq!(make::uses_radio("#include <WiFi.h>\n"), Some("WiFi"));
+    assert_eq!(make::uses_radio("// WiFi is off\n"), None);
+}
+
+#[test]
+fn named_pictures_win_over_automatic_ones() {
+    let shot = |id: &str, v: u8| (id.to_string(), vec![v; 1024]);
+    let auto = make::pick_screens((0..9).map(|i| shot("screen", i)).collect());
+    assert!(
+        auto.len() <= 4 && auto.iter().all(|s| s.1[0] != 0),
+        "blank frames are dropped"
+    );
+    let named = make::pick_screens(vec![
+        shot("screen", 1),
+        shot("screen@snoozed", 2),
+        shot("screen", 3),
+    ]);
+    assert_eq!(named, vec![("snoozed".to_string(), vec![2; 1024])]);
+}
+
+#[test]
+fn flash_layout_follows_platformio() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let boot = dir.join("own-bootloader.bin");
+    std::fs::write(&boot, b"BOOT").unwrap();
+    let meta = |at: &str| {
+        format!(
+            "a notice\n{}\n",
+            json!({"simulator": {"extra": {
+                "flash_images": [{"offset": "0x1000", "path": boot}],
+                "application_offset": at}}})
+        )
+    };
+    let img = make::flash_image(&meta("0x10000"), b"APP").unwrap();
+    assert_eq!(&img[0x1000..0x1004], b"BOOT");
+    assert_eq!(&img[0x10000..0x10004], b"APP\xFF");
+    assert!(make::flash_image(&meta("0x7fffff"), b"APP").is_err());
+    assert!(make::flash_image("no json", b"APP").is_err());
+}
+
+#[test]
+fn bad_requests_are_refused() {
+    for id in ["Screen", "1a", "delay", "a b", "", "x\"y"] {
+        assert!(design("auto", &[(id, "light", None)]).is_err(), "{id:?}");
+    }
+    assert!(design("auto", &[("a", "light", None), ("a", "uv", None)]).is_err());
+    assert!(
+        design("auto", &[("a", "toaster", None)])
+            .unwrap_err()
+            .contains("Available parts")
+    );
+    assert!(design("arduino", &[("a", "light", None)]).is_err());
+    let extra = json!({"name": "T", "idea": "", "parts": [], "color": "red"});
+    assert!(serde_json::from_value::<BuildFile>(extra).is_err());
+}
+
+#[test]
+fn text_from_the_idea_cannot_escape_into_files() {
+    let mut f = file(
+        "auto",
+        &[("screen", "oled-1.3", None), ("go", "button", None)],
+    );
+    f.name = "x\"); system(\"ls\") </script><b>".into();
+    f.idea = "line\n#include \"/etc/passwd\" </style><script>alert(1)</script> \\".into();
+    let d = design::resolve(library(), &f).unwrap();
+    let app = firmware::generate(&d).app_cpp;
+    assert!(!app.contains("system(\"") && !app.contains("\n#include \"/etc"));
+    let l = case::layout(&d).unwrap();
+    let html = guide::html(&guide::GuideInput {
+        case_picture: &[],
+        design: &d,
+        layout: &l,
+        cables: &[],
+        shopping: &guide::shopping(&d, &l, &[]),
+        checks: &[],
+        meshes: None,
+        screens: &[],
+        carrier_picture: None,
+        print_summary: None,
+    });
+    assert!(!html.contains("<script>alert") && !html.contains("<b>"));
+    for (_, text) in carrier::kicad_files(&d, &carrier::plan(&d)).files {
+        assert!(!text.contains("system(\""));
+    }
+}
+
+#[test]
+fn screens_and_knobs_are_mirrored_onto_the_outside() {
+    // The display is on the back of the board file, so left and right swap.
+    let d = design("auto", &[("screen", "oled-1.3", None)]).unwrap();
+    let l = case::layout(&d).unwrap();
+    let pcb = l
+        .envelopes
+        .iter()
+        .find(|e| e.owner == "screen" && e.what == "PCB")
+        .unwrap();
+    let glass = l
+        .envelopes
+        .iter()
+        .find(|e| e.what.starts_with("UG-"))
+        .unwrap();
+    assert!(pcb.home == Home::Lid);
+    assert!(glass.min[2] > pcb.min[2], "the glass faces the lid");
+}
+
+#[test]
+fn boot_log_judge_catches_bad_runs() {
+    let parts = vec!["screen".to_string()];
+    let line = "{\"uptime_s\":2,\"screen\":{\"ok\":true}}\n";
+    let good = format!(
+        "MAKEY PART screen 0x3D ok\nMAKEY READY t missing=0\n{}",
+        line.repeat(3)
+    );
+    assert!(make::judge_boot(&good, &parts).is_empty());
+    for (bad, why) in [
+        (good.replace(" ok\n", " MISSING\n"), "did not start"),
+        (good.replace("MAKEY READY", "MAKEY"), "never finished"),
+        (format!("{good}{good}"), "restarted"),
+        (format!("{good}Guru Meditation Error"), "crashed"),
+        (good.replacen(line, "", 2), "stuck"),
+        (String::new(), "never finished"),
+    ] {
+        let p = make::judge_boot(&bad, &parts).join("; ");
+        assert!(p.contains(why), "{why}: {p}");
+    }
+}
+
+#[test]
+fn board_judge_catches_wrong_connections() {
+    let d = design("auto", &[("go", "button", None), ("glow", "leds", Some(8))]).unwrap();
+    let plan = carrier::plan(&d);
+    let nets = carrier::expected_nets(&plan);
+    let mut pads = serde_json::Map::new();
+    for c in &plan.comps {
+        for p in &c.pads {
+            let k = format!("{}.{}", c.reference, p.number);
+            pads.insert(
+                k.clone(),
+                json!({"net": nets.get(&k).cloned().unwrap_or_default(),
+                "at": [c.at[0] + p.at[0], c.at[1] + p.at[1]]}),
+            );
+        }
+    }
+    let good = json!({"size": plan.size, "holes": plan.holes, "pads": pads});
+    assert!(make::compare_board(&plan, &good).is_empty());
+    let mut swapped = good.clone();
+    swapped["pads"]["J1.1"]["net"] = json!("GND");
+    assert_eq!(make::compare_board(&plan, &swapped).len(), 1);
+    let mut moved = good.clone();
+    moved["pads"]["J2.1"]["at"] = json!([0, 0]);
+    assert_eq!(make::compare_board(&plan, &moved).len(), 1);
+    let mut short = good;
+    short["holes"] = json!([]);
+    assert_eq!(make::compare_board(&plan, &short).len(), 4);
+}
+
+/// Writes sample carrier files for looking at by hand:
+/// `MAKEY_DUMP=/some/folder cargo test --test build_flow dump -- --ignored`
+#[test]
+#[ignore = "writes files for manual inspection"]
+fn dump_carrier() {
+    let dir = std::path::PathBuf::from(std::env::var("MAKEY_DUMP").unwrap());
+    let d = design(
+        "auto",
+        &[
+            ("go", "button", None),
+            ("glow", "leds", Some(8)),
+            ("alarm", "buzzer", None),
+            ("someone", "presence", None),
+        ],
+    )
+    .unwrap();
+    for (name, text) in carrier::kicad_files(&d, &carrier::plan(&d)).files {
+        let p = dir.join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+}

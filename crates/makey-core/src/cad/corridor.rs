@@ -3,7 +3,7 @@ use super::Triangle;
 
 type Point = [f64; 3];
 
-pub(super) struct Corridor {
+pub(crate) struct Corridor {
     axes: [usize; 3],
     surface: f64,
     sign: f64,
@@ -14,7 +14,7 @@ pub(super) struct Corridor {
 }
 
 impl Corridor {
-    pub(super) fn port(
+    pub(crate) fn port(
         face: &str,
         outer: Point,
         wall: f64,
@@ -41,7 +41,7 @@ impl Corridor {
             round: false,
         }
     }
-    pub(super) fn button(outer: Point, wall: f64, center: [f64; 2], diameter: f64) -> Self {
+    pub(crate) fn button(outer: Point, wall: f64, center: [f64; 2], diameter: f64) -> Self {
         // The OpenSCAD exporter inscribes a 32-sided polygon. Check its inradius,
         // with the same rounding allowance as the rectangular openings.
         let inner = diameter * (std::f64::consts::PI / 32.).cos();
@@ -50,7 +50,7 @@ impl Corridor {
             ..Self::port("top_z_max", outer, wall, center, [inner; 2])
         }
     }
-    pub(super) fn intersects(&self, tri: &Triangle) -> bool {
+    pub(crate) fn intersects(&self, tri: &Triangle) -> bool {
         let [u, v, d] = self.axes;
         let points = tri.v.map(|p| {
             [

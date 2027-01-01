@@ -483,7 +483,7 @@ pub fn grade_agent_workspace(
             id: format!("{task_id}:check"),
             tier: task.tier.clone(),
             kind: task.kind.clone(),
-            passed: chk.status == CheckStatus::Pass,
+            passed: chk.structure_ok(),
             expected: "Pass".to_string(),
             observed: format!("{:?}", chk.status),
             duration_ms: 0,
@@ -501,7 +501,7 @@ pub fn grade_agent_workspace(
             id: format!("{task_id}:export"),
             tier: task.tier.clone(),
             kind: task.kind.clone(),
-            passed: exp.status == CheckStatus::Pass,
+            passed: exp.structure_ok(),
             expected: "Pass".to_string(),
             observed: format!("{:?}", exp.status),
             duration_ms: 0,
@@ -613,10 +613,8 @@ pub fn run_benchmark_suite(
         let chk = run_check(&psb)?;
         let est = run_estimate(&psb, 1)?;
         let prv = run_preview(&psb, "Bambu Lab A1 mini", "Bambu PLA Matte", 0.20)?;
-        let ok = plan.status.is_ok()
-            && chk.status == CheckStatus::Pass
-            && est.status.is_ok()
-            && prv.status.is_ok();
+        let ok =
+            plan.status.is_ok() && chk.structure_ok() && est.status.is_ok() && prv.status.is_ok();
         gates.push(GateResult {
             id: rel.to_string(),
             tier: "tier1_lantern".to_string(),
@@ -637,8 +635,8 @@ pub fn run_benchmark_suite(
         copy_dir(&src, &w2)?;
         let e1 = run_export(&ProjectSandbox::new(&w1)?, Path::new("out"))?;
         let e2 = run_export(&ProjectSandbox::new(&w2)?, Path::new("out"))?;
-        let ok = e1.status == CheckStatus::Pass
-            && e2.status == CheckStatus::Pass
+        let ok = e1.structure_ok()
+            && e2.structure_ok()
             && e1.data["zip_sha256"] == e2.data["zip_sha256"];
         gates.push(GateResult {
             id: "tier1_deterministic_zip".to_string(),
@@ -664,10 +662,10 @@ pub fn run_benchmark_suite(
         copy_dir(&dir, &w)?;
         let exp = run_export(&ProjectSandbox::new(&w)?, Path::new("out"))?;
         let ok = plan.status.is_ok()
-            && chk.status == CheckStatus::Pass
+            && chk.structure_ok()
             && est.status.is_ok()
             && prv.status.is_ok()
-            && exp.status == CheckStatus::Pass;
+            && exp.structure_ok();
         gates.push(GateResult {
             id: rel.to_string(),
             tier: "tier2_desk_console".to_string(),

@@ -1,0 +1,399 @@
+//! Generates a PlatformIO project. `app.cpp` belongs to the maker and is only
+//! written when missing; everything else is regenerated.
+use super::design::{Design, Placed};
+use std::collections::BTreeSet;
+use std::fmt::Write;
+
+struct Driver {
+    id: &'static str,
+    class: &'static str,
+    source: &'static str,
+    libs: &'static [&'static str],
+}
+
+macro_rules! driver {
+    ($id:literal, $class:literal, [$($lib:literal),*]) => {
+        Driver { id: $id, class: $class, source: include_str!(concat!("../../templates/fw/", $id, ".h")), libs: &[$($lib),*] }
+    };
+}
+
+const DRIVERS: &[Driver] = &[
+    driver!("ssd1306", "ScreenPart", ["adafruit/Adafruit SSD1306"]),
+    driver!(
+        "seesaw_encoder",
+        "KnobPart",
+        ["adafruit/Adafruit seesaw Library"]
+    ),
+    driver!(
+        "veml7700",
+        "LightPart",
+        ["adafruit/Adafruit VEML7700 Library"]
+    ),
+    driver!(
+        "apds9960",
+        "GesturePart",
+        ["adafruit/Adafruit APDS9960 Library"]
+    ),
+    driver!("vl53l1x", "DistancePart", ["adafruit/Adafruit VL53L1X"]),
+    driver!("ltr390", "UvPart", ["adafruit/Adafruit LTR390 Library"]),
+    driver!("sht4x", "ClimatePart", ["adafruit/Adafruit SHT4x Library"]),
+    driver!("scd4x", "Co2Part", ["sensirion/Sensirion I2C SCD4x"]),
+    driver!("ds3231", "ClockPart", ["adafruit/RTClib"]),
+    driver!("lsm6dsox", "MotionPart", ["adafruit/Adafruit LSM6DS"]),
+    driver!("lis3dh", "TiltPart", ["adafruit/Adafruit LIS3DH"]),
+    driver!(
+        "drv2605",
+        "HapticPart",
+        ["adafruit/Adafruit DRV2605 Library"]
+    ),
+    driver!("button", "ButtonPart", []),
+    driver!("neopixel", "LedsPart", ["adafruit/Adafruit NeoPixel"]),
+    driver!("pir", "PresencePart", []),
+    driver!("buzzer", "BuzzerPart", []),
+];
+
+/// Exact versions, so a build next year gives the same firmware.
+const PINS: &[(&str, &str)] = &[
+    ("platform", "espressif32 @ 9.0.0"),
+    (
+        "adafruit/Adafruit SSD1306",
+        "adafruit/Adafruit SSD1306 @ 2.5.18",
+    ),
+    (
+        "adafruit/Adafruit seesaw Library",
+        "adafruit/Adafruit seesaw Library @ 1.8.0",
+    ),
+    (
+        "adafruit/Adafruit VEML7700 Library",
+        "adafruit/Adafruit VEML7700 Library @ 2.1.6",
+    ),
+    (
+        "adafruit/Adafruit APDS9960 Library",
+        "adafruit/Adafruit APDS9960 Library @ 1.3.1",
+    ),
+    (
+        "adafruit/Adafruit VL53L1X",
+        "adafruit/Adafruit VL53L1X @ 3.1.2",
+    ),
+    (
+        "adafruit/Adafruit LTR390 Library",
+        "adafruit/Adafruit LTR390 Library @ 1.1.2",
+    ),
+    (
+        "adafruit/Adafruit SHT4x Library",
+        "adafruit/Adafruit SHT4x Library @ 1.0.5",
+    ),
+    (
+        "sensirion/Sensirion I2C SCD4x",
+        "sensirion/Sensirion I2C SCD4x @ 1.1.0",
+    ),
+    ("adafruit/RTClib", "adafruit/RTClib @ 2.1.4"),
+    (
+        "adafruit/Adafruit LSM6DS",
+        "adafruit/Adafruit LSM6DS @ 4.7.4",
+    ),
+    (
+        "adafruit/Adafruit LIS3DH",
+        "adafruit/Adafruit LIS3DH @ 1.3.0",
+    ),
+    (
+        "adafruit/Adafruit DRV2605 Library",
+        "adafruit/Adafruit DRV2605 Library @ 1.2.4",
+    ),
+    (
+        "adafruit/Adafruit NeoPixel",
+        "adafruit/Adafruit NeoPixel @ 1.16.0",
+    ),
+];
+
+fn pinned(name: &str) -> &str {
+    PINS.iter().find(|p| p.0 == name).map_or(name, |p| p.1)
+}
+
+fn driver(id: &str) -> &'static Driver {
+    DRIVERS
+        .iter()
+        .find(|d| d.id == id)
+        .expect("every catalog part has a driver")
+}
+
+pub struct Firmware {
+    pub platformio_ini: String,
+    pub parts_h: String,
+    pub hardware_h: String,
+    pub hardware_cpp: String,
+    pub app_cpp: String,
+}
+
+fn c_str(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '"' | '\\' | '?' => ' ',
+            c if c.is_ascii_graphic() || c == ' ' => c,
+            _ => ' ',
+        })
+        .collect()
+}
+
+fn gpio(p: &Placed) -> u8 {
+    p.wires.get("SIG").and_then(|w| w.gpio).unwrap_or(0)
+}
+
+fn declaration(d: &Design, p: &Placed) -> String {
+    let class = driver(&p.part.driver).class;
+    let addr = p.address.as_deref().unwrap_or("0");
+    let args = match p.part.driver.as_str() {
+        "ssd1306" => format!("\"{}\", {addr}", p.id),
+        "neopixel" => format!(
+            "{}, {}, {}",
+            gpio(p),
+            p.count,
+            d.power.led_brightness_cap.unwrap_or(255)
+        ),
+        _ if p.part.wired.is_some() => gpio(p).to_string(),
+        _ => addr.to_string(),
+    };
+    format!("{class} {}({args});", p.id)
+}
+
+pub fn generate(d: &Design) -> Firmware {
+    let used: BTreeSet<&str> = d.parts.iter().map(|p| p.part.driver.as_str()).collect();
+    let mut parts_h = include_str!("../../templates/fw/common.h").to_string();
+    let mut libs: BTreeSet<&str> = BTreeSet::new();
+    for id in &used {
+        let drv = driver(id);
+        parts_h.push('\n');
+        parts_h.push_str(drv.source);
+        libs.extend(drv.libs);
+    }
+    let mut ini = format!(
+        "; Generated by `makey make`. The simulator environment runs app.cpp with fake readings.\n[platformio]\ndefault_envs = board\n\n[env]\nplatform = {}\nboard = {}\nframework = arduino\nmonitor_speed = 115200\nlib_compat_mode = strict\n",
+        pinned("platform"),
+        d.board.pio_board
+    );
+    if !libs.is_empty() {
+        ini.push_str("lib_deps =\n");
+        for l in &libs {
+            let _ = writeln!(ini, "  {}", pinned(l));
+        }
+    }
+    ini.push_str("\n[env:board]\n\n[env:simulator]\nbuild_unflags = -DARDUINO_USB_CDC_ON_BOOT=1\nbuild_flags = -DMAKEY_SIMULATE -DARDUINO_USB_CDC_ON_BOOT=0\n");
+
+    let mut h = String::from(
+        "// Generated by `makey make`. Edit app.cpp instead; this file is overwritten.\n#pragma once\n#include \"parts.h\"\n\n",
+    );
+    for p in &d.parts {
+        let _ = writeln!(
+            h,
+            "extern {} {};  // {}",
+            driver(&p.part.driver).class,
+            p.id,
+            p.part.does
+        );
+    }
+    h.push_str("\n// Yours to write, in app.cpp.\nvoid app_setup();\nvoid app_loop();\n");
+
+    let mut cpp = String::from(
+        "// Generated by `makey make`. Edit app.cpp instead; this file is overwritten.\n#include \"hardware.h\"\n\n",
+    );
+    for p in &d.parts {
+        let _ = writeln!(cpp, "{}", declaration(d, p));
+    }
+    cpp.push_str(
+        "\nstatic struct { const char *name; const char *where; Part *part; } parts[] = {\n",
+    );
+    for p in &d.parts {
+        let place = p
+            .address
+            .clone()
+            .unwrap_or_else(|| format!("GPIO{}", gpio(p)));
+        let _ = writeln!(cpp, "  {{\"{}\", \"{place}\", &{}}},", p.id, p.id);
+    }
+    let _ = write!(
+        cpp,
+        r#"}};
+
+#ifdef MAKEY_SIMULATE
+__attribute__((weak)) void app_simulate(uint32_t ms) {{}}
+#endif
+
+void setup() {{
+  Serial.begin(115200);
+#if defined(PIN_I2C_POWER) && !defined(MAKEY_SIMULATE)
+  pinMode(PIN_I2C_POWER, OUTPUT);
+  digitalWrite(PIN_I2C_POWER, HIGH);
+#endif
+#if defined(NEOPIXEL_I2C_POWER) && !defined(MAKEY_SIMULATE)
+  pinMode(NEOPIXEL_I2C_POWER, OUTPUT);
+  digitalWrite(NEOPIXEL_I2C_POWER, HIGH);
+#endif
+  delay(1500);  // lets the sensors start and a serial monitor attach
+#ifndef MAKEY_SIMULATE
+  Wire.begin();
+#endif
+  int missing = 0;
+  for (auto &p : parts) {{
+    bool ok = p.part->begin();
+    missing += !ok;
+    Serial.printf("MAKEY PART %s %s %s\n", p.name, p.where, ok ? "ok" : "MISSING");
+  }}
+  app_setup();
+#ifdef MAKEY_SIMULATE
+  sim_started = millis();
+#endif
+  Serial.printf("MAKEY READY {name} missing=%d\n", missing);
+}}
+
+void loop() {{
+  static uint32_t last = 0;
+  for (auto &p : parts) p.part->update();
+#ifdef MAKEY_SIMULATE
+  sim_before = sim_now;
+  sim_now = millis() - sim_started;
+  app_simulate(sim_now);
+#endif
+  app_loop();
+  if (millis() - last >= 2000) {{
+    last = millis();
+    Serial.print("{{\"uptime_s\":");
+    Serial.print(millis() / 1000);
+    for (auto &p : parts) {{
+      Serial.printf(",\"%s\":{{\"ok\":%s", p.name, p.part->ok ? "true" : "false");
+      if (p.part->ok) p.part->report(Serial);
+      Serial.print("}}");
+    }}
+    Serial.println("}}");
+  }}
+  delay(5);
+}}
+"#,
+        name = d.slug
+    );
+    Firmware {
+        platformio_ini: ini,
+        parts_h,
+        hardware_h: h,
+        hardware_cpp: cpp,
+        app_cpp: starter_app(d),
+    }
+}
+
+/// A working first version: shows every reading and reacts to every input.
+fn starter_app(d: &Design) -> String {
+    let mut s = format!(
+        "// {}\n// Idea: {}\n//\n// This file is yours; `makey make` never overwrites it. Parts are ready to use by\n// name and already updated before each app_loop(). See parts.h for their fields.\n#include \"hardware.h\"\n\n",
+        c_str(&d.name),
+        c_str(&d.idea)
+    );
+    let of = |drv: &'static str| d.parts.iter().filter(move |p| p.part.driver == drv);
+    let mut lines: Vec<String> = Vec::new();
+    for p in &d.parts {
+        let id = &p.id;
+        match p.part.driver.as_str() {
+            "sht4x" => {
+                lines.push(format!("String({id}.temperature_c, 1) + \" C\""));
+                lines.push(format!("String({id}.humidity_pct, 0) + \" %\""));
+            }
+            "scd4x" => lines.push(format!("String({id}.co2_ppm) + \" ppm\"")),
+            "veml7700" => lines.push(format!("String({id}.lux, 0) + \" lux\"")),
+            "vl53l1x" => lines.push(format!("String({id}.mm) + \" mm\"")),
+            "ltr390" => lines.push(format!("\"UV \" + String({id}.raw)")),
+            "ds3231" => lines.push(format!(
+                "String({id}.now.hour()) + ({id}.now.minute() < 10 ? \":0\" : \":\") + String({id}.now.minute())"
+            )),
+            "seesaw_encoder" => lines.push(format!("\"knob \" + String({id}.position)")),
+            "pir" => lines.push(format!("String({id}.present ? \"someone\" : \"nobody\")")),
+            "lsm6dsox" | "lis3dh" => lines.push(format!("\"tilt \" + String({id}.ax, 1)")),
+            _ => {}
+        }
+    }
+    s.push_str("void app_setup() {\n}\n\nvoid app_loop() {\n");
+    let clicks: Vec<String> = d
+        .parts
+        .iter()
+        .filter(|p| matches!(p.part.driver.as_str(), "button" | "seesaw_encoder"))
+        .map(|p| format!("{}.clicked", p.id))
+        .collect();
+    if !clicks.is_empty() {
+        let _ = writeln!(s, "  bool clicked = {};", clicks.join(" || "));
+        for p in of("buzzer") {
+            let _ = writeln!(s, "  if (clicked) {}.beep(1200, 60);", p.id);
+        }
+        for p in of("drv2605") {
+            let _ = writeln!(s, "  if (clicked) {}.play(1);", p.id);
+        }
+    }
+    let screens: Vec<&Placed> = of("ssd1306").collect();
+    if !screens.is_empty() {
+        if lines.is_empty() {
+            lines.push("String(\"hello\")".into());
+        }
+        let _ = writeln!(s, "  static uint32_t drawn = 0;");
+        let _ = writeln!(s, "  static int page = 0;");
+        if clicks.is_empty() {
+            let _ = writeln!(s, "  page = millis() / 3000;");
+        } else {
+            let _ = writeln!(s, "  if (clicked) page++;");
+        }
+        let _ = writeln!(
+            s,
+            "  if (millis() - drawn > 200) {{\n    drawn = millis();\n    String lines[] = {{"
+        );
+        for l in &lines {
+            let _ = writeln!(s, "      {l},");
+        }
+        let _ = writeln!(
+            s,
+            "    }};\n    String value = lines[page % {}];",
+            lines.len()
+        );
+        for p in &screens {
+            let title: String = c_str(&d.name).chars().take(21).collect();
+            let _ = writeln!(
+                s,
+                "    {id}.clear();\n    {id}.centered(\"{title}\", 2, 1);\n    {id}.centered(value, 28, value.length() > 7 ? 2 : 3);\n    {id}.show();",
+                id = p.id
+            );
+        }
+        s.push_str("  }\n");
+    }
+    if let Some(p) = of("neopixel").next() {
+        let _ = writeln!(
+            s,
+            "  static uint32_t lit = 0;\n  if (millis() - lit > 30) {{\n    lit = millis();\n    {id}.brightness(0.3f + 0.3f * sinf(millis() / 900.0f));\n    {id}.fill(40, 160, 255);\n    {id}.show();\n  }}",
+            id = p.id
+        );
+    }
+    if !clicks.is_empty()
+        && screens.is_empty()
+        && of("buzzer").next().is_none()
+        && of("drv2605").next().is_none()
+    {
+        s.push_str("  if (clicked) Serial.println(\"clicked\");\n");
+    }
+    s.push_str("}\n");
+    s
+}
+
+/// The screen contents the simulator printed, newest last.
+pub fn screens(output: &str) -> Vec<(String, Vec<u8>)> {
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+    for line in output.lines() {
+        let Some(rest) = line.trim().strip_prefix("MAKEY SCREEN ") else {
+            continue;
+        };
+        let Some((id, hex)) = rest.split_once(' ') else {
+            continue;
+        };
+        if hex.len() != 2048 || !hex.is_ascii() {
+            continue;
+        }
+        let bytes: Option<Vec<u8>> = (0..1024)
+            .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok())
+            .collect();
+        if let Some(b) = bytes {
+            out.push((id.to_string(), b));
+        }
+    }
+    out
+}

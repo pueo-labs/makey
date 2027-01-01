@@ -19,3 +19,8 @@ sha2 = "0.11"
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 thiserror = "2"
 clap = { version = "4", features = ["derive"] }
+flate2 = "1"
+
+# The mesh checks are far too slow without any optimisation.
+[profile.dev]
+opt-level = 1

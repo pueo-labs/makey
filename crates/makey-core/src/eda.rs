@@ -604,6 +604,27 @@ pub fn verify_eda(
         verify_antenna_copper_keepout(manifest, parsed_pcb, report);
     }
 
+    // KiCad refuses files without these sections, even though the structural
+    // checks above can read them.
+    for (path, section, rel) in [
+        sch.as_ref().map(|(r, p, _)| (p, "(lib_symbols", r)),
+        pcb.as_ref().map(|(r, p, _)| (p, "(layers", r)),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !std::fs::read_to_string(path).is_ok_and(|t| t.contains(section)) {
+            report.push_diag(Diagnostic {
+                severity: Severity::Warn,
+                code: "EDA_NOT_LOADABLE_IN_KICAD".to_string(),
+                design_object: rel.clone(),
+                message: "KiCad cannot open this file, so nothing can be made from it. Only its structure was checked.".to_string(),
+                evidence: format!("no {section} ...) section"),
+                remediation: "Open and save the design in KiCad, or use `makey make`, which writes boards KiCad accepts.".to_string(),
+            });
+        }
+    }
+
     run_optional_kicad_cli(
         sch.as_ref().map(|(_, p, _)| p.as_path()),
         pcb.as_ref().map(|(_, p, _)| p.as_path()),

@@ -1,3 +1,4 @@
+use crate::build::tools;
 use crate::bundle::run_export;
 use crate::cad::sync_enclosure_report;
 use crate::catalog::run_catalog;
@@ -16,7 +17,8 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 
-const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
+/// Newest first. The client's version is used when it is in this list.
+const MCP_PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_MCP_LINE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MCP_QUANTITY: u64 = 100_000;
 
@@ -193,7 +195,10 @@ fn handle_request(
 ) -> Result<Value, JsonRpcError> {
     match method {
         "initialize" => Ok(json!({
-            "protocolVersion": MCP_PROTOCOL_VERSION,
+            "protocolVersion": params["protocolVersion"]
+                .as_str()
+                .filter(|v| MCP_PROTOCOL_VERSIONS.contains(v))
+                .unwrap_or(MCP_PROTOCOL_VERSIONS[0]),
             "capabilities": {
                 "tools": { "listChanged": false },
                 "resources": { "subscribe": false, "listChanged": false }
@@ -202,7 +207,7 @@ fn handle_request(
                 "name": "makey-mcp",
                 "version": env!("CARGO_PKG_VERSION")
             },
-            "instructions": "Bounded offline hardware engineering workbench confined to project_root. No arbitrary shell, no purchases, no printer dispatch, and no silent overwrites."
+            "instructions": "Makey turns an idea into a device someone can make. For a new idea: makey_parts, makey_design, makey_make, makey_code, makey_view. Report skipped checks as not checked. The other tools work on hand-written makey.project.json designs. Everything stays inside project_root: no shell, purchases, uploads or printing."
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tool_definitions() })),
@@ -276,6 +281,9 @@ fn handle_request(
 }
 
 fn dispatch_tool(sandbox: &ProjectSandbox, name: &str, args: &Value) -> Value {
+    if let Some(result) = tools::call(sandbox, name, args) {
+        return result;
+    }
     let outcome: MakeyResult<EvidenceReport> = match name {
         "makey_doctor" => Ok(run_doctor(sandbox.root())),
         "makey_inspect" => inspect_project(sandbox),
@@ -380,7 +388,46 @@ fn dispatch_tool(sandbox: &ProjectSandbox, name: &str, args: &Value) -> Value {
     }
 }
 
+/// Tools that only read, and tools that can replace existing files.
+const READ_ONLY: &[&str] = &[
+    "makey_parts",
+    "makey_view",
+    "makey_doctor",
+    "makey_inspect",
+    "makey_plan",
+    "makey_diff",
+    "makey_check",
+    "makey_estimate",
+    "makey_preview",
+    "makey_catalog",
+];
+const REPLACES_FILES: &[&str] = &[
+    "makey_design",
+    "makey_make",
+    "makey_code",
+    "makey_apply",
+    "makey_undo",
+    "makey_sync_cad",
+    "makey_export",
+    "makey_reconstruct",
+];
+
 fn tool_definitions() -> Vec<Value> {
+    let mut all = tools::definitions();
+    all.extend(project_tool_definitions());
+    for t in &mut all {
+        let name = t["name"].as_str().unwrap_or("").to_string();
+        t["annotations"] = json!({
+            "readOnlyHint": READ_ONLY.contains(&name.as_str()),
+            "destructiveHint": REPLACES_FILES.contains(&name.as_str()),
+            // The first firmware build downloads the compiler and libraries.
+            "openWorldHint": name == "makey_make"
+        });
+    }
+    all
+}
+
+fn project_tool_definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "makey_doctor",
@@ -399,7 +446,7 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "makey_diff",
-            "description": "Preview JSON merge patch changes to makey.project.json without modifying disk. Supports both full RFC 7396 patches and partial keyed updates for parts (by ref_des) and mechanical.connector_cutouts/buttons (by name).",
+            "description": "Preview JSON merge patch changes to makey.project.json without modifying disk. Supports both full RFC 7396 patches and partial keyed updates for parts (by ref_des) and mechanical.connector_cutouts/button_openings (by name).",
             "inputSchema": {
                 "type": "object",
                 "required": ["patch"],
@@ -409,7 +456,7 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "makey_apply",
-            "description": "Apply JSON merge patch with expected_revision check and snapshot backup for undo. Supports both full RFC 7396 patches and partial keyed updates for parts (by ref_des) and mechanical.connector_cutouts/buttons (by name).",
+            "description": "Apply JSON merge patch with expected_revision check and snapshot backup for undo. Supports both full RFC 7396 patches and partial keyed updates for parts (by ref_des) and mechanical.connector_cutouts/button_openings (by name).",
             "inputSchema": {
                 "type": "object",
                 "required": ["expected_revision", "patch"],

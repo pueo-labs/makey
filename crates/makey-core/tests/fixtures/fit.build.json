@@ -1,0 +1,9 @@
+{
+  "name": "Fit sample",
+  "idea": "A screen, a knob and a thermometer",
+  "parts": [
+    { "id": "screen", "part": "oled-0.96" },
+    { "id": "dial", "part": "knob" },
+    { "id": "air", "part": "climate" }
+  ]
+}

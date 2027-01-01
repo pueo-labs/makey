@@ -1,0 +1,18 @@
+{
+  "name": "makey",
+  "description": "Turn an idea for a small electronic device into a printable case, tested firmware, wiring or a circuit board, a shopping list and a build guide.",
+  "author": {
+    "name": "Pueo Labs"
+  },
+  "homepage": "https://github.com/pueo-labs/makey",
+  "license": "MIT",
+  "skills": "./skills",
+  "mcpServers": {
+    "makey": {
+      "command": "makey",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

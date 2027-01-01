@@ -1313,9 +1313,63 @@ pub fn verify_cad(
         for btn in &spec.button_openings {
             verify_button_mesh_clearance(btn, spec, &mesh, rel, report);
         }
+        if is_sealed_box(&mesh) {
+            report.push_diag(Diagnostic {
+                severity: Severity::Warn,
+                code: "CAD_ENCLOSURE_CANNOT_OPEN".to_string(),
+                design_object: rel.clone(),
+                message: format!(
+                    "Mesh '{rel}' is one closed piece with a roof, so a board cannot be put inside it."
+                ),
+                evidence: "one connected shell with material above and below the cavity".to_string(),
+                remediation: "Split the case into a base and lid, or use `makey make`, which does."
+                    .to_string(),
+            });
+        }
         primary_stats.get_or_insert(mesh.stats);
     }
     Ok(primary_stats)
+}
+
+/// One connected piece with solid material both above and below its middle.
+fn is_sealed_box(mesh: &ParsedMesh) -> bool {
+    use crate::build::fit::inside;
+    let (lo, hi) = (mesh.stats.min_mm, mesh.stats.max_mm);
+    let wall = 0.4;
+    let covered = [0.3, 0.5, 0.7].iter().all(|f| {
+        let [x, y] = [0, 1].map(|i| lo[i] + (hi[i] - lo[i]) * f);
+        !inside(&mesh.triangles, [x, y, (lo[2] + hi[2]) / 2.0])
+            && inside(&mesh.triangles, [x, y, lo[2] + wall])
+            && inside(&mesh.triangles, [x, y, hi[2] - wall])
+    });
+    covered && connected_pieces(&mesh.triangles) == 1
+}
+
+fn connected_pieces(tris: &[Triangle]) -> usize {
+    let mut ids: HashMap<[i64; 3], usize> = HashMap::new();
+    let mut parent: Vec<usize> = Vec::new();
+    fn root(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        i
+    }
+    for t in tris {
+        let v = t.v.map(|p| {
+            let n = ids.len();
+            let id = *ids.entry(quantize(p)).or_insert(n);
+            if id == parent.len() {
+                parent.push(id);
+            }
+            id
+        });
+        for k in [v[1], v[2]] {
+            let (a, b) = (root(&mut parent, v[0]), root(&mut parent, k));
+            parent[a] = b;
+        }
+    }
+    (0..parent.len()).filter(|&i| parent[i] == i).count()
 }
 
 fn verify_cutout_clearance(
@@ -1365,7 +1419,7 @@ fn verify_cutout_clearance(
     Some([u_port, v_port])
 }
 
-mod corridor;
+pub(crate) mod corridor;
 
 fn verify_port_mesh_clearance(
     cutout: &ConnectorCutout,

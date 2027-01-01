@@ -185,7 +185,7 @@ fn apply_manifest_patch(before_val: &Value, patch: &Value) -> MakeyResult<(Proje
         Ok(manifest) => Ok((manifest, false)),
         Err(rfc_err) => {
             // 2. Fallback only for partial keyed-element updates on parts (ref_des),
-            //    mechanical.connector_cutouts (name), and mechanical.buttons (name).
+            //    mechanical.connector_cutouts (name), and mechanical.button_openings (name).
             let mut keyed_val = before_val.clone();
             let mut used_keyed = false;
             match apply_keyed_merge_patch(&mut keyed_val, patch, "", &mut used_keyed) {
@@ -210,7 +210,7 @@ fn apply_manifest_patch(before_val: &Value, patch: &Value) -> MakeyResult<(Proje
 fn keyed_array_id_field(pointer: &str) -> Option<&'static str> {
     match pointer {
         "/parts" => Some("ref_des"),
-        "/mechanical/connector_cutouts" | "/mechanical/buttons" => Some("name"),
+        "/mechanical/connector_cutouts" | "/mechanical/button_openings" => Some("name"),
         _ => None,
     }
 }

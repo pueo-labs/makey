@@ -2,6 +2,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use makey_core::bench::{
     AgentRunTranscript, grade_agent_workspace, list_benchmark_tasks_report, run_benchmark_suite,
 };
+use makey_core::build::{library, make};
 use makey_core::bundle::run_export;
 use makey_core::cad::sync_enclosure_report;
 use makey_core::catalog::run_catalog;
@@ -16,6 +17,7 @@ use makey_core::reconstruct::run_reconstruct;
 use makey_core::sandbox::ProjectSandbox;
 use makey_core::schema::EvidenceReport;
 use makey_core::slicer::run_preview;
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -41,6 +43,31 @@ enum TemplateArg {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// List the parts an idea can be built from. Words filter the list.
+    Parts { query: Vec<String> },
+    /// Start a project: writes makey.build.json from an idea and a list of parts.
+    New {
+        /// What to call it.
+        name: String,
+        /// What it should do, in your own words.
+        #[arg(long, default_value = "")]
+        idea: String,
+        /// Part to include, as `part`, `id=part` or `id=part:count`. Repeat for more.
+        #[arg(long = "with", required = true)]
+        with: Vec<String>,
+    },
+    /// Build everything from makey.build.json and check it with real tools.
+    Make {
+        /// Show the design, shopping list and cost without writing files.
+        #[arg(long)]
+        plan: bool,
+        #[arg(long)]
+        skip_case: bool,
+        #[arg(long)]
+        skip_firmware: bool,
+        #[arg(long)]
+        skip_carrier: bool,
+    },
     /// Probe optional external EDA/CAD/slicer tools without installing anything.
     Doctor,
     /// List verified development board profiles (embedded + optional project catalog/boards.json).
@@ -138,6 +165,10 @@ fn main() -> ExitCode {
         return code;
     }
 
+    if let Some(result) = build_command(&cli) {
+        return result.unwrap_or_else(|err| fail(&cli, &err));
+    }
+
     match execute(&cli) {
         Ok(report) => {
             if cli.json {
@@ -154,23 +185,215 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         }
-        Err(err) => {
+        Err(err) => fail(&cli, &err),
+    }
+}
+
+fn fail(cli: &Cli, err: &makey_core::error::MakeyError) -> ExitCode {
+    if cli.json {
+        print_json(&serde_json::json!({
+            "error": true,
+            "code": err.code(),
+            "message": err.to_string(),
+        }));
+    } else {
+        eprintln!("Error: {err}");
+    }
+    ExitCode::from(1)
+}
+
+fn print_json(value: &impl serde::Serialize) {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".to_string())
+    );
+}
+
+/// The idea-to-build commands. Exit codes: 0 all checks passed, 2 a check
+/// failed or could not run, 1 the request itself was wrong.
+fn build_command(cli: &Cli) -> Option<makey_core::error::MakeyResult<ExitCode>> {
+    match &cli.command {
+        Commands::Parts { query } => {
+            // `makey parts | head` closes the pipe early; that is not an error.
+            let mut out = std::io::stdout().lock();
+            let v = library::list_parts(Some(&query.join(" ")));
             if cli.json {
-                let payload = serde_json::json!({
-                    "error": true,
-                    "code": err.code(),
-                    "message": err.to_string(),
-                });
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string())
-                );
+                print_json(&v);
             } else {
-                eprintln!("Error [{}]: {}", err.code(), err);
+                if v["nothing_matched"] == true {
+                    let _ = writeln!(out, "Nothing matches that. Every part:");
+                }
+                for p in v["parts"].as_array().into_iter().flatten() {
+                    let _ = writeln!(
+                        out,
+                        "{:<9} {:>6}  {}{}",
+                        p["part"].as_str().unwrap_or(""),
+                        p["price_usd"]
+                            .as_f64()
+                            .map_or(String::new(), |x| format!("${x:.2}")),
+                        p["does"].as_str().unwrap_or(""),
+                        if p["in_stock"] == false {
+                            " (out of stock)"
+                        } else {
+                            ""
+                        }
+                    );
+                }
+                let _ = writeln!(
+                    out,
+                    "Prices and stock from {}.",
+                    v["catalog_date"].as_str().unwrap_or("?")
+                );
             }
-            ExitCode::from(1)
+            Some(Ok(ExitCode::SUCCESS))
+        }
+        Commands::New { name, idea, with } => Some(
+            make::new_project(&cli.project_root, name, idea, with).map(|path| {
+                if cli.json {
+                    print_json(&serde_json::json!({"created": path}));
+                } else {
+                    println!(
+                        "Created {}. Next: makey make --plan, then makey make",
+                        path.display()
+                    );
+                }
+                ExitCode::SUCCESS
+            }),
+        ),
+        Commands::Make { plan: true, .. } => Some(
+            make::load(&cli.project_root)
+                .and_then(|f| make::preview(&f))
+                .map(|v| {
+                    if cli.json {
+                        print_json(&v);
+                    } else {
+                        print_plan(&v);
+                    }
+                    ExitCode::SUCCESS
+                }),
+        ),
+        Commands::Make {
+            skip_case,
+            skip_firmware,
+            skip_carrier,
+            ..
+        } => {
+            let opts = make::Options {
+                skip_case: *skip_case,
+                skip_firmware: *skip_firmware,
+                skip_carrier: *skip_carrier,
+                progress: !cli.json,
+            };
+            if !cli.json && !skip_firmware && !cli.project_root.join("firmware/.pio").exists() {
+                eprintln!("The first firmware build of a project takes a few minutes.");
+            }
+            Some(make::make(&cli.project_root, opts).map(|r| {
+                if cli.json {
+                    print_json(&r);
+                } else {
+                    print_build(&r);
+                }
+                if r.status == make::Status::Pass {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(2)
+                }
+            }))
+        }
+        _ => None,
+    }
+}
+
+fn print_plan(v: &serde_json::Value) {
+    println!(
+        "{} on {}",
+        v["name"].as_str().unwrap_or(""),
+        v["board"].as_str().unwrap_or("")
+    );
+    for p in v["parts"].as_array().into_iter().flatten() {
+        let place = p["address"].as_str().map_or_else(
+            || {
+                p["pins"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(k, w)| format!("{k}={}", w.as_str().unwrap_or("?")))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            },
+            |a| format!("I2C {a}"),
+        );
+        println!(
+            "  {:<12} {:<12} {place}",
+            p["id"].as_str().unwrap_or(""),
+            p["part"].as_str().unwrap_or("")
+        );
+        if let Some(first) = p["do_first"].as_str() {
+            println!("    ! {first}");
         }
     }
+    println!(
+        "  power {} of {} mA; priced parts ${:.2}; case {} mm",
+        v["power"]["total_ma"],
+        v["power"]["budget_ma"],
+        v["shopping"]["priced_total_usd"].as_f64().unwrap_or(0.0),
+        v["case_mm"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" x ")
+    );
+    let n = v["cables"].as_array().map_or(0, Vec::len);
+    println!(
+        "  joined by {n} plug-in cable{}{}",
+        if n == 1 { "" } else { "s" },
+        if v["carrier_pcb"] == true {
+            "; needs soldering and a custom circuit board (or set carrier to none and solder wires)"
+        } else if v["parts"].to_string().contains("\"SIG\"") {
+            "; needs wires soldered to the controller"
+        } else if v["parts"]
+            .as_array()
+            .is_some_and(|ps| ps.iter().any(|p| p["do_first"].is_string()))
+        {
+            "; small solder jumpers needed, see above"
+        } else {
+            "; no soldering"
+        }
+    );
+    for n in v["notes"].as_array().into_iter().flatten() {
+        println!("  note: {}", n.as_str().unwrap_or(""));
+    }
+}
+
+fn print_build(r: &make::Report) {
+    for c in &r.checks {
+        let word = match c.status {
+            make::Status::Pass => "ok  ",
+            make::Status::Fail => "FAIL",
+            make::Status::Skipped => "skip",
+        };
+        println!("{word} {}", c.summary);
+        for d in &c.details {
+            println!("       {d}");
+        }
+    }
+    for (name, file) in &r.screens {
+        println!("look {file} ({name})");
+    }
+    for n in &r.notes {
+        println!("note {n}");
+    }
+    for (what, yes) in &r.ready {
+        println!(
+            "checks passed {}: {}",
+            what.replace('_', " "),
+            if *yes { "yes" } else { "no" }
+        );
+    }
+    println!("These are computer checks. Nobody has built this design yet.");
+    println!("Open {}", r.files["guide"]);
 }
 
 fn execute(cli: &Cli) -> makey_core::error::MakeyResult<EvidenceReport> {
@@ -241,7 +464,9 @@ fn execute(cli: &Cli) -> makey_core::error::MakeyResult<EvidenceReport> {
             let sandbox = ProjectSandbox::new(&cli.project_root)?;
             run_reconstruct(&sandbox, capture, out)
         }
-        Commands::Mcp => unreachable!("handled directly in main"),
+        Commands::Mcp | Commands::Parts { .. } | Commands::New { .. } | Commands::Make { .. } => {
+            unreachable!("handled directly in main")
+        }
         Commands::Bench {
             harness,
             model,

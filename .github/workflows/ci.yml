@@ -196,3 +196,42 @@ jobs:
           cp -r fixtures/fleet-lantern/custom-carrier "$TMP_DIR/carrier"
           "$BIN" --project-root "$TMP_DIR/carrier" export --out bundle --json > "$TMP_DIR/export.json"
           python3 -c 'import sys, zipfile; zf = zipfile.ZipFile(sys.argv[1]); assert "fab/enclosure/enclosure.step" in zf.namelist(), zf.namelist(); data = zf.read("fab/enclosure/enclosure.step").decode("utf-8", errors="replace"); assert "ISO-10303-21" in data and "CARTESIAN_POINT" in data; print("Verified real FreeCADCmd enclosure.step inside bundle ZIP.")' "$TMP_DIR/carrier/bundle/makey-bundle-fleet-lantern-carrier-rev1.zip"
+
+  real-builds:
+    name: Real tools (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: examples
+            tools: ""
+            run: scripts/check-examples.sh "$CARGO_TARGET_DIR/debug/makey"
+          - name: drivers, ESP32-S3
+            tools: pio qemu
+            run: scripts/check-drivers.sh "$CARGO_TARGET_DIR/debug/makey" feather-esp32-s3
+          - name: drivers, ESP32
+            tools: pio qemu
+            run: scripts/check-drivers.sh "$CARGO_TARGET_DIR/debug/makey" feather-esp32-v2
+    env:
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build Makey and install the free tools
+        run: |
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/makey-target" >> "$GITHUB_ENV"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/makey-target"
+          sudo apt-get update -qq && sudo apt-get install -y -qq libsdl2-2.0-0 libpixman-1-0
+          pipx install uv==0.13.9
+          cargo build -p makey-cli & build=$!
+          scripts/setup-tools.sh ${{ matrix.tools }}
+          wait "$build"
+
+      - name: Run
+        run: ${{ matrix.run }}

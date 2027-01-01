@@ -72,6 +72,17 @@ class McpStdioClient:
                     stream.close()
 
 
+# Mirrors EvidenceReport::structure_ok: these warnings say a fixture cannot be
+# built, not that the checked structure is wrong.
+NOT_BUILDABLE_CODES = {"EDA_NOT_LOADABLE_IN_KICAD", "CAD_ENCLOSURE_CANNOT_OPEN"}
+
+
+def structure_ok(report):
+    return report.get("status") == "pass" or (
+        report.get("status") == "warn"
+        and all(d["code"] in NOT_BUILDABLE_CODES for d in report.get("diagnostics", []) if d["severity"] != "info"))
+
+
 def validate_endpoint(endpoint: str, allow_remote: bool) -> bool:
     """Return whether the validated destination is remote."""
     try:
@@ -267,7 +278,7 @@ def run_control(makey_bin: str, repo_root: Path, task: dict[str, Any]) -> dict[s
             if not negative:
                 if "mechanical" in patch or defect is None:
                     call("makey_sync_cad")
-                if call("makey_check")["status"] != "pass":
+                if not structure_ok(call("makey_check")):
                     raise RuntimeError(f"Control failed recheck for {task_id}")
                 call("makey_export", {"out_dir": "bundle"})
         finally:
@@ -464,7 +475,7 @@ def run_single_task(
                             rework_count += 1
 
                     if tname == "makey_check":
-                        check_ok = (structured.get("status") == "pass") and not is_err
+                        check_ok = structure_ok(structured) and not is_err
                         if had_apply:
                             if first_candidate_passed is None:
                                 first_candidate_passed = check_ok
@@ -780,7 +791,7 @@ def main() -> int:
     if not all_tasks:
         parser.error("Select at least one benchmark task")
 
-    skill_path = repo_root / "skills/makey/SKILL.md"
+    skill_path = repo_root / "skills/makey/references/project-checks.md"
     skill_text = skill_path.read_text(encoding="utf-8") if skill_path.is_file() else ""
 
     results = [
