@@ -39,13 +39,19 @@ pub fn cables(l: &Layout) -> Result<Vec<Cable>, String> {
             }
         }
         let Some((need, i, j)) = best else { break };
-        let length = [50, 100, 200]
-            .into_iter()
+        let sizes = match l.first_cable.filter(|_| out.is_empty()) {
+            Some(only) => vec![only],
+            None => vec![50, 100, 200],
+        };
+        let length = sizes
+            .iter()
+            .copied()
             .find(|c| f64::from(*c) >= need)
             .ok_or_else(|| {
                 format!(
-                    "the cable from {here} to {} needs {need:.0} mm; the longest is 200 mm",
-                    free[j].0
+                    "the cable from {here} to {} needs {need:.0} mm; the longest is {} mm",
+                    free[j].0,
+                    sizes[sizes.len() - 1]
                 )
             })?;
         let to = free[j].0.clone();
@@ -102,18 +108,32 @@ pub fn shopping(d: &Design, l: &Layout, cables: &[Cable]) -> Shopping {
             );
         }
     }
+    let pi = d.board.is_pi();
+    let mut extra = |key: &str, n: u32| {
+        if let Some(p) = lib.extras.get(key) {
+            add(p, n);
+        }
+    };
     for key in d
         .parts
         .iter()
         .flat_map(|p| &p.part.also)
         .chain(&d.board.also)
     {
-        if let Some(p) = lib.extras.get(key) {
-            add(p, copies);
-        }
+        extra(key, copies);
+    }
+    if pi && d.carrier {
+        let gap = d.board.hat_gap_mm;
+        extra(&format!("header-{gap:.0}"), 1);
+        // Sold in pairs.
+        extra(&format!("standoff-{gap:.0}"), 2);
     }
     for c in cables {
-        if let Some(p) = lib.extras.get(&format!("cable-{}", c.length_mm)) {
+        if let Some(p) = lib
+            .extras
+            .get(&format!("cable-{}", c.length_mm))
+            .or_else(|| lib.extras.get("cable-pi"))
+        {
             add(p, copies);
         }
     }
@@ -148,19 +168,35 @@ pub fn shopping(d: &Design, l: &Layout, cables: &[Cable]) -> Shopping {
     if !l.fences.is_empty() {
         plain(1, "2 cm of double-sided foam tape, about 1 mm thick");
     }
-    plain(1, "USB-C data cable and a 5 V USB supply");
+    if pi {
+        plain(1, "the power supply made for this Raspberry Pi");
+        plain(1, "microSD card, 16 GB or more");
+    } else {
+        plain(1, "USB-C data cable and a 5 V USB supply");
+    }
+    if pi && d.carrier {
+        plain(
+            4,
+            "M2.5 x 6 mm machine screw, for the top of the stand-offs",
+        );
+    }
     if d.carrier {
         plain(
             1,
             "carrier PCB, made from build/carrier/carrier-gerbers.zip",
         );
         for c in &carrier::plan(d).comps {
+            if pi && c.reference == "U1" {
+                continue;
+            }
             plain(1, &format!("{} {}", c.part_name(), c.reference_note()));
         }
-        plain(
-            1,
-            "male headers for the controller (usually supplied with it)",
-        );
+        if !pi {
+            plain(
+                1,
+                "male headers for the controller (usually supplied with it)",
+            );
+        }
     }
     if d.parts.iter().any(|p| p.part.wired.is_some()) {
         plain(1, "hook-up wire, 24 to 26 AWG, and solder");
@@ -286,6 +322,7 @@ pub struct GuideInput<'a> {
 
 pub fn html(g: &GuideInput) -> String {
     let d = g.design;
+    let pi = d.board.is_pi();
     let mut b = String::new();
     let _ = write!(
         b,
@@ -381,11 +418,24 @@ pub fn html(g: &GuideInput) -> String {
             "<p>Join the parts with STEMMA QT cables. Either socket on a part works.</p><div class=\"scroll\">{}</div>",
             cable_svg(g.cables)
         );
+        if pi && !d.carrier {
+            b.push_str("<p>The cable with four loose sockets pushes onto the 40-pin header. Pin 1 is the corner pin nearest the memory card, and the odd pins are the inner row. With the power off:</p><div class=\"scroll\"><table><tr><th>Wire</th><th>Header pin</th></tr><tr><td>red, 3.3 V</td><td>1</td></tr><tr><td>blue, SDA</td><td>3</td></tr><tr><td>yellow, SCL</td><td>5</td></tr><tr><td>black, ground</td><td>6</td></tr></table></div><p>Check red twice. On pin 2 it would put 5 V into 3.3 V parts.</p>");
+        } else if pi {
+            let _ = write!(
+                b,
+                "<p>The cable with four loose sockets pushes onto connector J{}: red to 3V, black to GND, blue to SDA, yellow to SCL.</p>",
+                d.parts.iter().filter(|p| !p.wires.is_empty()).count() + 1
+            );
+        }
     }
     let wired: Vec<_> = d.parts.iter().filter(|p| !p.wires.is_empty()).collect();
     if !wired.is_empty() {
-        b.push_str(if d.carrier {
+        b.push_str(if d.carrier && pi {
+            "<p>Solder the board: the header goes underneath, everything else on top, lowest parts first. Hold it on the Raspberry Pi with the four stand-offs. Wire these parts to the labelled connectors:</p>"
+        } else if d.carrier {
             "<p>Solder the carrier board first, lowest parts first, then plug in the controller with its USB socket over the word USB. Wire these parts to the labelled connectors:</p>"
+        } else if pi {
+            "<p>Join these wires to the 40-pin header. Count from pin 1, the corner pin nearest the memory card; the odd pins are the inner row:</p>"
         } else {
             "<p>Solder these wires to the controller:</p>"
         });
@@ -409,6 +459,8 @@ pub fn html(g: &GuideInput) -> String {
                     format!("connector J{}, {pin}", k + 1)
                 } else if d.carrier {
                     format!("connector J{}, {pin} (controller pin {})", k + 1, w.net)
+                } else if pi {
+                    format!("header pin {} ({})", w.pin, w.net)
                 } else {
                     format!("controller pin {}", w.net)
                 };
@@ -496,7 +548,7 @@ pub fn html(g: &GuideInput) -> String {
             b,
             "<li>Unplug USB. Screw {} to the posts in the base, with the USB socket facing its opening. Tighten gently; the screws cut their own thread.{}</li>",
             esc(&and_list(&screwed)),
-            if d.carrier {
+            if d.carrier && !pi {
                 " One carrier screw sits under the controller: lift the controller off, fit the screws, then plug it back in."
             } else {
                 ""

@@ -375,7 +375,7 @@ fn make_case(d: &Design, l: &Layout, dir: &Path) -> MakeyResult<CaseResult> {
         .collect();
     out.checks.push(if findings.is_empty() {
         Check::new("case_fit", Status::Pass, format!(
-            "The exported case is watertight, opens, and has room, posts and screw holes for: {}. A USB-C plug reaches the socket and nothing covers an opening.",
+            "The exported case is watertight, opens, and has room, posts and screw holes for: {}. Plugs reach every socket and nothing covers an opening.",
             clear.join(", ")
         ))
     } else {

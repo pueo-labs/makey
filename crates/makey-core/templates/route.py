@@ -31,6 +31,14 @@ def facts(board):
 mode, path = sys.argv[1], sys.argv[2]
 board = pcbnew.LoadBoard(path)
 if mode == "export":
+    # The router only keeps its usual gap to the outline. Show it a slightly
+    # smaller board, without saving that, so tracks stay clear of the edge.
+    inset = pcbnew.FromMM(0.3)
+    for line in board.GetDrawings():
+        if line.GetLayer() == pcbnew.Edge_Cuts:
+            a, b = line.GetStart(), line.GetEnd()
+            line.SetStart(pcbnew.VECTOR2I(min(a.x, b.x) + inset, min(a.y, b.y) + inset))
+            line.SetEnd(pcbnew.VECTOR2I(max(a.x, b.x) - inset, max(a.y, b.y) - inset))
     if not pcbnew.ExportSpecctraDSN(board, sys.argv[3]):
         sys.exit("could not export the board for routing")
 elif mode == "import":

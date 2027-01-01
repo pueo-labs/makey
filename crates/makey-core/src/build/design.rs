@@ -275,6 +275,11 @@ pub fn resolve(lib: &Library, b: &BuildFile) -> MakeyResult<Design> {
     if !(1..=50).contains(&b.copies) {
         return Err(bad("copies must be 1 to 50"));
     }
+    if b.copies > 1 && b.board.starts_with("pi-") {
+        return Err(bad(
+            "copies works on ESP32 boards only; a Raspberry Pi can be told its own name instead",
+        ));
+    }
     if !(1.6..=5.0).contains(&b.case.wall_mm) {
         return Err(bad("case.wall_mm must be between 1.6 and 5.0"));
     }
@@ -319,7 +324,8 @@ pub fn resolve(lib: &Library, b: &BuildFile) -> MakeyResult<Design> {
     // Prefer no address soldering, then stock, then price.
     let mut best: Option<((usize, bool, u64), Design)> = None;
     let mut errors = Vec::new();
-    for board in &lib.boards {
+    // A Raspberry Pi is a choice, not a default: it costs more and needs Linux.
+    for board in lib.boards.iter().filter(|b| !b.is_pi()) {
         match resolve_on(lib, b, board) {
             Ok(d) => {
                 let prod = board.product.as_ref();
@@ -499,7 +505,7 @@ fn assign_pins(board: &Part, placed: &mut [Placed]) -> MakeyResult<()> {
     let role = |r: &str| board.pins.iter().find(|p| p.role == r).cloned();
     // SPI and UART pins last so they stay free for later additions.
     let late = [
-        "MISO", "MOSI", "SCK", "TX", "RX", "TX/IO8", "RX/IO7", "A5_IO4",
+        "MISO", "MOSI", "SCK", "TX", "RX", "TX/IO8", "RX/IO7", "A5_IO4", "CE0", "CE1",
     ];
     let mut free: Vec<&HeaderPin> = board
         .pins
@@ -519,6 +525,12 @@ fn assign_pins(board: &Part, placed: &mut [Placed]) -> MakeyResult<()> {
             let board_pin = match pin.as_str() {
                 "GND" => role("GND"),
                 "5V" => role("5V"),
+                // Raspberry Pi LEDs are driven by the SPI data pin, which needs no
+                // special rights and works on every model.
+                _ if board.is_pi() && p.part.driver == "neopixel" => free
+                    .iter()
+                    .position(|f| f.net == "MOSI")
+                    .map(|i| free.remove(i).clone()),
                 _ => free
                     .iter()
                     // Input-only pins have no pull-ups and cannot drive anything.
@@ -543,6 +555,16 @@ fn plan_power(
     wireless: bool,
     notes: &mut Vec<String>,
 ) -> MakeyResult<Power> {
+    // A Raspberry Pi has its own regulators and a bigger supply; the limit that
+    // matters for parts is what its 3.3 V pins can give.
+    let (rail, rail_used) = if board.is_pi() {
+        (board.rail_ma, 0.0)
+    } else {
+        (
+            REGULATOR_MA,
+            board.max_ma + if wireless { board.wireless_ma } else { 0.0 },
+        )
+    };
     let uses_5v = |p: &Placed| p.wires.contains_key("5V");
     let sum = |on_5v: bool| -> f64 {
         placed
@@ -551,11 +573,10 @@ fn plan_power(
             .map(|p| p.part.max_ma)
             .sum()
     };
-    let radio = if wireless { board.wireless_ma } else { 0.0 };
-    let regulator = board.max_ma + radio + sum(false);
-    if regulator > REGULATOR_MA {
+    let regulator = rail_used + sum(false);
+    if regulator > rail {
         return Err(bad(format!(
-            "POWER_BUDGET: parts may draw {regulator:.0} mA at once from a 3.3 V regulator rated {REGULATOR_MA:.0} mA. Remove a part{}",
+            "POWER_BUDGET: parts may draw {regulator:.0} mA at once from a 3.3 V regulator good for {rail:.0} mA. Remove a part{}",
             if wireless {
                 ", or do without wireless"
             } else {
@@ -563,20 +584,32 @@ fn plan_power(
             }
         )));
     }
-    let fixed = regulator + sum(true);
+    let fixed = regulator + sum(true) + if board.is_pi() { board.max_ma } else { 0.0 };
     let leds: f64 = placed
         .iter()
         .filter_map(|p| p.part.max_ma_each.map(|e| e * f64::from(p.count)))
         .sum();
     // Aim for a computer's USB port. Ask for a charger only if that would be
     // too little, or would leave the LEDs under a third of full brightness.
-    let port_is_enough = fixed + leds / 3.0 <= USB_PORT_MA;
-    let budget = if port_is_enough {
+    let port_is_enough = !board.is_pi() && fixed + leds / 3.0 <= USB_PORT_MA;
+    let budget = if board.is_pi() {
+        board.supply_ma
+    } else if port_is_enough {
         USB_PORT_MA
     } else {
         CHARGER_MA
     };
-    if !port_is_enough {
+    if fixed > budget {
+        return Err(bad(format!(
+            "POWER_BUDGET: the board and parts may draw {fixed:.0} mA from a {budget:.0} mA supply"
+        )));
+    }
+    if board.is_pi() {
+        notes.push(format!(
+            "Use the power supply made for this Raspberry Pi ({:.1} A).",
+            budget / 1000.0
+        ));
+    } else if !port_is_enough {
         notes.push("Use a USB supply rated 1 A or more, such as a phone charger. A computer's USB port may not be enough.".into());
     }
     let room = (budget - fixed).min(LED_DIODE_MA);
