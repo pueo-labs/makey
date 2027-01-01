@@ -100,7 +100,10 @@ fn bad_meshes_and_covered_openings_are_caught() {
     has(codes(&l, &bigger, &lid, BED), "CASE_WRONG_SIZE");
 
     // Plastic in front of the USB socket.
-    let usb = block([l.wall / 2.0, l.ports[0].at[0], l.ports[0].at[1]], [0.5, 1.0, 1.0]);
+    let usb = block(
+        [l.wall / 2.0, l.ports[0].at[0], l.ports[0].at[1]],
+        [0.5, 1.0, 1.0],
+    );
     has(codes(&l, &with(&base, usb), &lid, BED), "USB_BLOCKED");
 
     // A rib across each opening in the lid.

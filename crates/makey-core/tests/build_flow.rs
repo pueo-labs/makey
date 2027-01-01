@@ -335,6 +335,87 @@ fn folders_that_can_run_build_scripts_are_refused() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Joins found in `plan` between a header pin and a net.
+fn header_nets(plan: &carrier::Plan) -> Vec<(u32, [f64; 2], String)> {
+    let h = plan.comps.iter().find(|c| c.reference == "U1").unwrap();
+    h.pads
+        .iter()
+        .filter_map(|p| {
+            let at = [h.at[0] + p.at[0], h.at[1] + p.at[1]];
+            Some((p.number.parse().unwrap(), at, p.net.clone()?))
+        })
+        .collect()
+}
+
+#[test]
+fn raspberry_pi_header_boards_match_the_raspberry_pi() {
+    let parts = &library().parts;
+    let mut seed = 0x1234_5678_u64;
+    let mut next = move |n: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) as usize % n
+    };
+    let mut boards = 0;
+    for _ in 0..200 {
+        let pick: Vec<_> = (0..1 + next(7))
+            .map(|_| &parts[next(parts.len())])
+            .collect();
+        let ids: Vec<String> = (0..pick.len()).map(|i| format!("p{i}")).collect();
+        let list: Vec<_> = ids
+            .iter()
+            .zip(&pick)
+            .map(|(id, p)| (id.as_str(), p.id.as_str(), p.max_ma_each.map(|_| 8)))
+            .collect();
+        for board in ["pi-5", "pi-zero-2w"] {
+            let Ok(d) = design(board, &list) else {
+                continue;
+            };
+            if case::layout(&d).is_err() {
+                continue;
+            }
+            check_layout(&d);
+            if !d.carrier {
+                continue;
+            }
+            boards += 1;
+            let plan = carrier::plan(&d);
+            assert!(plan.on_top);
+            // Official layout: holes 58 mm apart, 3.5 mm in; header centred
+            // between them, in line with the upper pair.
+            let top = d.board.size_mm.unwrap()[1] - 3.5;
+            assert_eq!(
+                plan.holes,
+                [[3.5, 3.5], [3.5, top], [61.5, 3.5], [61.5, top]]
+            );
+            for (pin, at, net) in header_nets(&plan) {
+                let col = f64::from((pin - 1) / 2);
+                let x = 32.5 + (col - 9.5) * 2.54;
+                let y = top + if pin % 2 == 0 { 1.27 } else { -1.27 };
+                assert!((at[0] - x).abs() < 0.01 && (at[1] - y).abs() < 0.01);
+                match net.as_str() {
+                    "+5V" => assert!([2, 4].contains(&pin)),
+                    "+3V3" => assert!([1, 17].contains(&pin)),
+                    "GND" => assert!([6, 9, 14, 20, 25, 30, 34, 39].contains(&pin)),
+                    // Reserved for an identity chip this board does not have.
+                    _ => assert!(![27, 28].contains(&pin), "{net} on pin {pin}"),
+                }
+            }
+            for p in d.parts.iter().filter(|p| p.part.driver == "neopixel") {
+                assert_eq!(p.wires["SIG"].pin, 19, "LED data needs SPI MOSI");
+            }
+        }
+    }
+    assert!(boards > 100, "only {boards} boards were tried");
+}
+
+#[test]
+fn a_raspberry_pi_is_only_used_when_asked_for() {
+    let d = design("auto", &[("air", "co2", None)]).unwrap();
+    assert!(!d.board.is_pi());
+    let two_strips = [("a", "leds", Some(8)), ("b", "leds", Some(8))];
+    assert!(design("pi-5", &two_strips).is_err());
+}
+
 #[test]
 fn firmware_reports_lost_parts_and_unset_clocks() {
     let d = design(
