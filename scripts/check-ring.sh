@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Tests the Radio Ring example without hardware. Needs g++. Takes a few seconds.
-#   1. The turn-taking, with 12 boards whose clocks disagree.
+#   1. The turn-taking, with 12 boards whose clocks disagree: restarts, lost
+#      packets, a second ring, two boards with one number, forged packets.
 #   2. With a SeeFi program too: SeeFi must find a make-believe person in the
-#      recording, and in the emulator's output if `makey make` left one.
+#      recording, skip the warnings for people in it, and find the
+#      person in the emulator's output too if `makey make` left one.
 #
 # Usage: scripts/check-ring.sh [seefi binary]
 # RING_LOG names the emulator output if it is not in examples/radio-ring/build.
@@ -24,7 +26,8 @@ echo "ok   SeeFi reads the ring and finds the person at all three places"
 
 log=${RING_LOG:-build/firmware/emulator.log}
 [ -f "$log" ] || exit 0
-grep -E '^[0-9]+,[0-9]+,[0-9]+,-[0-9]+' "$log" | tr -d '\r' >"$work/chip.csv"
+# The emulator was stopped in the middle of a line, so the last one may be cut short.
+sed '$d' "$log" | grep -E '^[0-9]+,[0-9]+,[0-9]+,-[0-9]+' | tr -d '\r' >"$work/chip.csv"
 out=$("$seefi" live-rti --source-file "$work/chip.csv" --room room.json --cal-samples 30)
 echo "$out"
 grep -q "calibrated=66/66" <<<"$out" && grep -q "hotspot #1: (-1\.[0-4]" <<<"$out"

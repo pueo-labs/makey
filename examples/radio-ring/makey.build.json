@@ -4,6 +4,9 @@
   "how_to_use": [
     "Stick the nodes around the room at one height, about 1.15 m, and write each one's position in room.json.",
     "Every node needs power. Node 0 also plugs into the computer that runs SeeFi.",
+    "Load the same program onto every board, also after any change, and give every board its own number.",
+    "Node 0 prints a line that starts with # WARNING if two boards have one number, if a ring nearby uses the same RING number or if a board has another version of the program. It says what to do. SeeFi skips these lines.",
+    "If a neighbour has a ring too, change RING near the top of app.cpp, and CHANNEL to another of 1, 6 and 11. Then load the program onto all your boards.",
     "Keep the room empty and still while SeeFi learns it, then walk in.",
     "Use it only in your own space, with everyone's agreement. It can miss people, so it is not an alarm."
   ],
