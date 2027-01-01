@@ -78,7 +78,8 @@ install_qemu() {
 #!/bin/sh
 LD_LIBRARY_PATH="$HOME_DIR/qemu/lib" exec "$HOME_DIR/qemu/bin/qemu-system-xtensa" "\$@"
 EOF
-  "$BIN/qemu-esp" --version >/dev/null || die "the emulator does not start"
+  "$BIN/qemu-esp" --version >/dev/null || die "the emulator does not start. If a library is missing above, install SDL2, pixman and GLib.
+  Debian or Ubuntu: sudo apt install libsdl2-2.0-0 libpixman-1-0 libglib2.0-0"
 }
 
 install_router() {
