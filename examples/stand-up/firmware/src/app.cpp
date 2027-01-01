@@ -34,6 +34,7 @@ static uint32_t learn_at = 0;  // millis() when to learn the empty chair, 0 = no
 static bool ever_sat = false;
 
 static void learn_empty_chair() {
+  if (!seat.ok) return;  // the screen says so
   seat_mm = seat.mm < 0 ? SEAT_MM : constrain(seat.mm - CLOSER_MM, 100, SEAT_MM);
   // Anything this close is the desk or a hand, not an empty chair.
   bool blocked = seat.mm >= 0 && seat.mm < 350;
@@ -70,7 +71,7 @@ static void read_knob() {
     learn_empty_chair();
   }
   static bool was_pressed = false;
-  if (was_pressed && !dial.pressed && !held) shush_ms = shush_ms ? 0 : SHUSH_MS;
+  if (was_pressed && !dial.pressed && !held && dial.ok) shush_ms = shush_ms ? 0 : SHUSH_MS;
   was_pressed = dial.pressed;
 }
 
@@ -80,6 +81,7 @@ static void count_time() {
   last = millis();
 
   shush_ms -= min(shush_ms, passed);
+  if (!seat.ok) return;  // a loose cable is neither sitting nor a break
   if (seat.mm >= 0 && seat.mm < seat_mm) {
     sat_ms = min(sat_ms + passed, 999 * MINUTE);
     away_ms = 0;
@@ -156,7 +158,7 @@ static void draw() {
     c.print("sat " + minutes(sat_ms));
     screen.centered("press to shush", 54, 1);
   } else {
-    page(away_ms ? "paused at" : "sitting for", minutes(sat_ms), "");
+    page(!dial.ok ? "check knob cable" : away_ms ? "paused at" : "sitting for", minutes(sat_ms), "");
     c.drawRect(8, 54, 112, 7, 1);
     c.fillRect(10, 56, (int)(108ULL * sat_ms / limit_ms), 3, 1);
   }
@@ -181,7 +183,7 @@ void app_loop() {
 // Test run only: set an hour, sit too long, shush it, leave, lose the sensor.
 void app_simulate(uint32_t ms) {
   seat.mm = ms < 9000 ? 620 : 1800;
-  seat.ok = ms < 12000;
+  if (ms >= 12000) seat.lose();
   dial.turned = sim_at(1000) ? 3 : 0;
   dial.clicked = sim_at(6000);
   dial.pressed = ms >= 6000 && ms < 6300;

@@ -23,6 +23,7 @@
   "how_to_use": [
     "Point the presence sensor at the place people walk. Give it a minute to settle after plugging in.",
     "It lights up when someone passes in the dark and fades out 45 seconds after they leave.",
-    "Press the button to keep it on, again to keep it off, and again to go back to automatic."
+    "Press the button to keep it on, again to keep it off, and again to go back to automatic.",
+    "If one light turns red, the light sensor does not answer: check its cable. Until then the lamp treats day as night."
   ]
 }
