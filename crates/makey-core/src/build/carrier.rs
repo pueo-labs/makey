@@ -790,7 +790,7 @@ fn footprint(
     };
     let ref_at = match c.footprint.as_str() {
         "Feather_Sockets" => [-14.0, 10.2],
-        "Pi_Header" => [24.1, 2.4],
+        "Pi_Header" => [24.1, -2.4],
         "CapRadial_D10_P5" => [2.5, 2.6],
         "Diode_DO41" | "Resistor_Axial" => [5.08, 0.0],
         _ => [(c.body[0] + c.body[2]) / 2.0, 2.2],
