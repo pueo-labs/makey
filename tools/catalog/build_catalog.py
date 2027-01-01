@@ -64,7 +64,7 @@ CURATED = {
         mount="base", face="top", max_ma=205, i2c=["0x62"], vent=True, tall_mm=8.0, driver="scd4x"),
     "clock": dict(pid=5188, repo="Adafruit-DS3231-Precision-RTC-Breakout-PCB", brd="Adafruit DS3231 STEMMA QT.brd",
         kind="time", does="Keeps accurate time without internet. Needs a CR1220 coin cell to survive power loss",
-        mount="base", face="bottom", max_ma=5, i2c=["0x68"], driver="ds3231"),
+        mount="base", face="bottom", max_ma=5, i2c=["0x68"], driver="ds3231", also=["coin-cell"]),
     "motion": dict(pid=4438, repo="Adafruit-LSM6DSOX-PCB", brd="Adafruit_LSM6DSOX.brd",
         kind="sensor", does="Tilt, shake and rotation (accelerometer and gyroscope)",
         mount="base", face="top", max_ma=5, i2c=["0x6A", "0x6B"], i2c_how="close the address jumper on the back of the board", driver="lsm6dsox"),
@@ -80,7 +80,8 @@ CURATED = {
         geometry_basis="16 mm panel hole from the product name; 20 mm behind-panel depth and 20 mm bezel are allowances to measure"),
     "leds": dict(pid=1426, kind="output", does="Addressable RGB LEDs on an 8-LED stick, chainable. Set count to the total number of LEDs", wired=dict(signal="neopixel", pins=["SIG", "5V", "GND"]),
         mount="external", max_ma_each=60, per_product=8, driver="neopixel"),
-    "presence": dict(pid=189, kind="sensor", does="Detects people moving (PIR), several metres range", wired=dict(signal="input", pins=["SIG", "5V", "GND"]),
+    "presence": dict(pid=189, kind="sensor", does="Detects people moving (PIR), several metres range", # Signal in the middle, as on the sensor: a plug put on backwards cannot put 5 V on its output.
+        wired=dict(signal="input", pins=["GND", "SIG", "5V"]),
         mount="external", max_ma=5, driver="pir"),
     "buzzer": dict(pid=160, kind="output", does="Piezo buzzer for beeps and simple tunes", wired=dict(signal="pwm", pins=["SIG", "GND"]),
         mount="external", max_ma=5, driver="buzzer"),
@@ -109,7 +110,34 @@ VARIANT_CHECK = {
     "feather-esp32-s3": {k: k for k in ("TX", "RX", "MISO", "MOSI", "SCK", "A0", "A1", "A2", "A3", "A4", "A5", "SCL", "SDA")}
                         | {"A14": "D13", "A13": "D12", "A12": "D11", "A11": "D10", "A10": "D9", "A9": "D6", "A8": "D5"},
 }
-EXTRAS = {"cable-50": 4399, "cable-100": 4210, "cable-200": 4401}
+# Seeed has no product API and no board files in a form this script reads. The
+# outline and pin rows come from KiCad's footprint for the XIAO ESP32C3, which
+# has the same body; pins from arduino-esp32's variants/XIAO_ESP32C6.
+def xiao_c6(date):
+    nets = [("D0", 0), ("D1", 1), ("D2", 2), ("D3", 21), ("SDA", 22), ("SCL", 23), ("TX", 16),
+            ("RX", 17), ("SCK", 19), ("MISO", 20), ("MOSI", 18), ("3V3", None), ("GND", None), ("VBUS", None)]
+    role = {"3V3": "3V3", "GND": "GND", "VBUS": "5V"}
+    # Footprint x across, y down, USB up. Turned so USB faces left, as here.
+    pins = [{"header": "JP1" if i < 7 else "JP3", "pin": i + 1 if i < 7 else i - 6,
+             "at": [round((2.54 * i if i < 7 else 2.54 * (13 - i)) + 2.88, 3), 1.28 if i < 7 else 16.52],
+             "net": net, "role": role.get(net, "GPIO"), "gpio": gpio} for i, (net, gpio) in enumerate(nets)]
+    return {"id": "xiao-esp32c6", "kind": "board", "does": "",
+            "product": {"maker": "Seeed Studio", "pid": 113991254, "name": "Seeed Studio XIAO ESP32C6, 3 pack",
+                        "url": "https://www.seeedstudio.com/XIAO-Series-and-accessories.html", "price_usd": 13.04, "in_stock": None, "checked": "2027-01-01"},
+            "per_product": 3, "max_ma": 130, "power_basis": "planning allowance, not a datasheet maximum", "wireless_ma": 250,
+            "size_mm": [21.0, 17.8], "holes": [], "qt": [],
+            "tall": [{"name": "USB Type C", "side": "top", "box": [-1.2, 4.9, 6.2, 12.9], "tall_mm": 3.4},
+                     {"name": "radio module", "side": "top", "box": [6.5, 2.4, 20.8, 15.4], "tall_mm": 3.0}],
+            "geometry_basis": "outline and pin rows from the KiCad footprint; board thickness and component heights are allowances to measure",
+            "source": {"repo": "https://gitlab.com/kicad/libraries/kicad-footprints", "commit": "KiCad 10.0 release",
+                       "file": "RF_Module.pretty/MCU_Seeed_ESP32C3.kicad_mod", "sha256": "a17c15ffc2ba7187439c4190c6ea6144182f9cc076d7213410e1a231528d9a6c"},
+            "pins": pins, "usb": {"at": [0.0, 8.9], "box": [-1.2, 4.9, 6.2, 12.9], "side": "left"},
+            "pio_board": "seeed_xiao_esp32c6", "qemu_machine": "esp32c6", "emulator": "qemu-esp-riscv", "mcu": "ESP32-C6",
+            # ESP32-C6: 4, 5, 8, 9 and 15 are sampled at reset (datasheet, strapping pins).
+            "input_only": [], "strapping": [4, 5, 8, 9, 15], "led_pins": [15], "onboard_i2c": {}, "psram": False}
+
+
+EXTRAS = {"cable-50": 4399, "cable-100": 4210, "cable-200": 4401, "coin-cell": 380}
 
 
 def get(url):
@@ -167,7 +195,7 @@ def connector_side(at, size):
 def entry(pid_key, spec, tmp, date):
     e = {"id": pid_key, "kind": spec.get("kind", "board"), "does": spec.get("does", ""), "product": product(spec["pid"], date),
          "max_ma": spec.get("max_ma", 0), "power_basis": "planning allowance, not a datasheet maximum"}
-    for k in ("mount", "face", "standoff_mm", "i2c", "i2c_how", "vent", "wired", "driver", "max_ma_each", "per_product", "geometry_basis"):
+    for k in ("mount", "face", "standoff_mm", "i2c", "i2c_how", "vent", "wired", "driver", "max_ma_each", "per_product", "also", "geometry_basis"):
         if k in spec:
             e[k] = spec[k]
     opening = spec.get("opening")
@@ -247,8 +275,9 @@ def main():
         for k, s in BOARDS.items():
             check_variant(k, s)
             e = jobs[k].result()
-            e |= {x: s[x] for x in ("pio_board", "qemu_machine", "mcu", "input_only", "strapping", "led_pins", "onboard_i2c", "wireless_ma", "psram")}
+            e |= {x: s[x] for x in ("pio_board", "qemu_machine", "mcu", "input_only", "strapping", "led_pins", "onboard_i2c", "wireless_ma", "psram")} | {"emulator": "qemu-esp"}
             boards.append(e)
+        boards.append(xiao_c6(a.date))
         parts = [jobs[k].result() for k in CURATED]
         extras = {k: product(v, a.date) for k, v in EXTRAS.items()}
     OUT.write_text(json.dumps({"catalog_date": a.date, "attribution": "Dimensions and nets extracted from Adafruit open hardware board files (CC BY-SA); names, prices and stock from adafruit.com.",

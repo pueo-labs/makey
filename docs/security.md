@@ -28,6 +28,6 @@ Makey runs untrusted CAD/EDA/JSON/capture artifacts and exposes a local stdio MC
 - Makey deletes only a `build/` folder that it marked as its own. It refuses links in place of `build/`, `firmware/` or the build file.
 - Tools run directly, never through a shell, and have time limits. Makey does not download anything itself.
 - **The first firmware build uses the network.** PlatformIO downloads the ESP32 compiler and the pinned driver libraries. Nothing about the project is sent.
-- **`app.cpp` is code you are trusting.** It is compiled on your computer and run in an emulator, and a compiler can read any file you can. Read code from strangers before building it.
+- **`app.cpp` is code you are trusting.** It is compiled on your computer and run in an emulator, and a compiler can read any file you can. Read code from strangers before building it, and delete any `firmware/.pio` folder that came with it: libraries there can run scripts. Makey refuses `firmware/lib`, `firmware/boards` and `firmware/variants` for the same reason.
 - KiCad and PrusaSlicer run in containers with no network that see only the folder they work in. The CAD script, compiler, router and emulator run as your user.
 - `scripts/setup-tools.sh` needs no root. It checks SHA-256 for the emulator, its library and the router. Python packages are pinned by version, and container images by tag, not by digest.

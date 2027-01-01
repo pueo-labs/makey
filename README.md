@@ -60,9 +60,9 @@ Agents can look at pictures of the case, the circuit board and the emulated scre
 
 ## What it can build today
 
-USB-powered devices using two ESP32 Feather boards and 17 parts: screens, a knob, buttons, light, UV, distance, gesture, motion, tilt, temperature, humidity and CO2 sensors, a clock, haptics, a buzzer, LEDs and a presence sensor. Run `makey parts` for the list. [Adding a part](docs/build-flow.md#adding-a-part) takes the maker's board file and a short entry.
+USB-powered devices using two ESP32 Feather boards and 17 parts, or rings of small wireless nodes on the XIAO ESP32-C6. The parts: screens, a knob, buttons, light, UV, distance, gesture, motion, tilt, temperature, humidity and CO2 sensors, a clock, haptics, a buzzer, LEDs and a presence sensor. Run `makey parts` for the list. [Adding a part](docs/build-flow.md#adding-a-part) takes the maker's board file and a short entry.
 
-It does not do mains power, batteries, motors or safety-critical devices.
+It does not do mains power, batteries, motors that move things, or safety-critical devices.
 
 ## Also included
 
@@ -70,7 +70,7 @@ Makey can check hand-written KiCad projects, compare a part with measurements fr
 
 ## More
 
-- [Examples](examples/README.md): three ideas with their programs
+- [Examples](examples/README.md): four ideas with their programs
 - [How a build works](docs/build-flow.md)
 - [Roadmap](ROADMAP.md)
 - [Architecture](docs/architecture.md), [security](docs/security.md) and [decisions](docs/adr)

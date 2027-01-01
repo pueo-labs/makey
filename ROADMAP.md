@@ -2,21 +2,30 @@
 
 The aim: describe an idea, and get something you can confidently print, wire, flash and use.
 
-Waves 0 to 6 need no money and no hardware. Wave 7 needs a printer and parts, so it waits for a person.
+Waves 0 to 8 need no money and no hardware. Wave 9 needs a printer and parts, so it waits for a person.
 
 | Wave | What it delivers | How we know it works |
 | --- | --- | --- |
 | **0. Honest base** | Free tools installed without root. Real KiCad run on the old examples. Warnings where old checks said too much | `setup-tools.sh` run on this project's own machine; KiCad 10 refused the old boards |
 | **1. Parts and design** | 17 parts and 2 controllers from the makers' board files. Automatic addresses, pins, power and cables | 400 random designs either work or say why not. I2C addresses checked against driver source |
 | **2. Cases that open** | Two-part case, one screw size, editable CAD, STL and STEP | A separate fit check on the exported mesh, tested by breaking a real case in every way it looks for; sliced by PrusaSlicer |
-| **3. Firmware that runs** | PlatformIO project, a driver per part, self-test, room for your own code | Every driver compiled for both controllers and run in Espressif's emulator (`scripts/check-drivers.sh`) |
+| **3. Firmware that runs** | PlatformIO project, a driver per part, self-test, room for your own code | Every driver compiled for both controllers, then run in Espressif's emulator with made-up readings (`scripts/check-drivers.sh`). The real drivers and libraries also run against made-up chips that get unplugged (`scripts/check-firmware-host.sh`) |
 | **4. Circuit boards** | Hand-solderable carrier board, routed, with files for a board maker | KiCad finds no errors or warnings; every pad read back and compared |
 | **5. For agents and people** | Skill, Claude Code plugin, five MCP tools with pictures, offline guide with a 3D view | MCP tests for every new tool; plugin validated; a trial by an agent that had only the skill, with most of its complaints fixed and the rest listed below |
 | **6. Try real ideas** | Several different devices built from a sentence each | Three [examples](examples/README.md) pass every check: an air monitor, a lamp with its own circuit board and a stand-up reminder. An agent that had only the skill wrote the last one from one sentence |
 
-## Wave 7: make real ones
+| **7. Small wireless nodes** | The XIAO ESP32-C6 (about $4.35 each in threes), cases for boards without screw holes, and `copies`: one program, many numbered boards | The [Radio Ring](examples/radio-ring/firmware/src/ring.h) runs in the emulator, and the real [SeeFi](https://github.com/pueo-labs/SeeFi) finds a make-believe person in its output |
+
+## Next: wave 8, Raspberry Pi
+
+- Cases for a Raspberry Pi 5 and a Zero 2 W.
+- Boards that sit on the 40-pin header, and plug-in parts on the same header.
+- A Python program with the same `app_setup`, `app_loop` and test story.
+
+## Wave 9: make real ones
 
 - Print a case and measure it. Correct `geometry_basis` values in the parts data.
+- The likely first purchase is one Radio Ring node, then a ring of 12 (about $52 of boards) for SeeFi.
 - Buy one set of parts, follow the guide and time each step.
 - Run each sensor driver on real hardware.
 - Order one carrier board and bring it up.

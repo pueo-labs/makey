@@ -2,6 +2,7 @@
 #pragma once
 #include <Arduino.h>
 #include <Wire.h>
+#include <vector>
 
 // In the simulator build (MAKEY_SIMULATE) parts return changing fake readings,
 // so app.cpp can run in an emulator with no hardware attached.
@@ -28,20 +29,202 @@ inline bool sim_at(uint32_t) { return false; }
 inline void sim_snapshot(const char *) {}
 #endif
 
-inline bool i2c_present(uint8_t address) {
-  Wire.beginTransmission(address);
-  return Wire.endTransmission() == 0;
-}
-
 // Smoothly varying fake reading between low and high.
 inline float sim_wave(float low, float high, float period_s) {
   return low + (high - low) * (0.5f + 0.5f * sinf(millis() / 1000.0f * 6.2832f / period_s));
 }
 
 struct Part {
-  bool ok = false;  // answered at power-on
+  bool ok = false;  // the part is answering
   virtual bool begin() = 0;
   virtual void update() {}
-  virtual void report(Print &out) {}
+  virtual void forget() {}  // clears the reading, so an old one is never shown as new
+  virtual void report(Print &out) {}                                      // for the status lines
+  virtual bool command(const char *line, Print &out) { return false; }    // typed in the serial monitor
   virtual ~Part() {}
+  // Marks the part as gone. In app_simulate, acts out a pulled cable.
+  void lose() {
+    ok = false;
+    forget();
+  }
+};
+
+#ifdef MAKEY_SIMULATE
+struct I2cPart : Part {
+  const uint8_t address;
+  I2cPart(uint8_t a, uint16_t) : address(a) {}
+  bool begin() override { return ok = true; }
+};
+#else
+
+// The parts' libraries mostly ignore bus errors, and some wait forever for a part
+// that is gone. So they talk through this. It remembers whether anything failed.
+// When a part has used up its failures or its time, every further call is answered
+// at once with filler bytes, which ends any loop inside the library.
+struct PartBus : TwoWire {
+  static constexpr uint32_t LIMIT_MS = 300;
+  bool failed = false;
+  uint8_t filler = 0;
+
+  PartBus() : TwoWire(0) {}
+  // Starts one part's turn. Without an argument, goes back to having no limits.
+  void turn(int failures = 0) {
+    limited = failures > 0;
+    left = failures;
+    started = millis();
+    filler = fake = 0;
+    failed = false;
+  }
+  void beginTransmission(uint8_t address) override {
+    if (limited && millis() - started > LIMIT_MS) {
+      left = 0;
+      failed = true;
+    }
+    length = 0;
+    if (open()) Wire.beginTransmission(address);
+  }
+  size_t write(uint8_t c) override { return write(&c, 1); }
+  size_t write(const uint8_t *data, size_t n) override {
+    length += n;
+    return open() ? Wire.write(data, n) : n;
+  }
+  uint8_t endTransmission(bool stop) override {
+    if (!open()) return stop ? 4 : 0;
+    uint8_t error = Wire.endTransmission(stop);
+    if (error && length) fail();  // no data is only a question: are you there?
+    return error;
+  }
+  uint8_t endTransmission() override { return endTransmission(true); }
+  size_t requestFrom(uint8_t address, size_t n, bool stop) override {
+    fake = 0;
+    if (open()) {
+      if (Wire.requestFrom(address, n, stop) == n) return n;
+      fail();
+    }
+    return fake = n;
+  }
+  size_t requestFrom(uint8_t address, size_t n) override { return requestFrom(address, n, true); }
+  int available() override { return fake ? fake : Wire.available(); }
+  int read() override { return fake ? (fake--, filler) : Wire.read(); }
+  int peek() override { return fake ? filler : Wire.peek(); }
+  bool setClock(uint32_t hz) override { return Wire.setClock(hz); }
+
+ private:
+  bool limited = false;
+  int left = 0;
+  uint32_t started = 0;
+  size_t length = 0, fake = 0;
+  bool open() const { return !limited || left > 0; }
+  void fail() {
+    failed = true;
+    left--;
+  }
+};
+inline PartBus bus;
+
+inline bool i2c_present(uint8_t address) {
+  bus.beginTransmission(address);
+  return bus.endTransmission() == 0;
+}
+inline void i2c_write(uint8_t address, uint8_t reg, uint8_t value) {
+  bus.beginTransmission(address);
+  bus.write(reg);
+  bus.write(value);
+  bus.endTransmission();
+}
+inline void i2c_read(uint8_t address, uint8_t reg, uint8_t *to, size_t n) {
+  bus.beginTransmission(address);
+  bus.write(reg);
+  bus.endTransmission(false);
+  bus.requestFrom(address, n);
+  while (n--) *to++ = bus.read();
+}
+
+// A part on the I2C bus. Drivers fill in start(), poll() and forget(); this decides
+// when to call them, and notices a pulled cable and a part that comes back.
+// After one failure the part may have lost power, so it is set up again. After
+// three in a row it is lost: ok is false, the reading is cleared, and once a second
+// it is looked for again.
+struct I2cPart : Part {
+  const uint8_t address;
+  I2cPart(uint8_t a, uint16_t every_ms) : address(a), every(every_ms) {}
+
+  bool begin() final {
+    bus.turn(10);  // some parts do not answer while they reset
+    bool there = i2c_present(address), good = there && start() && !bus.failed;
+    bus.turn();
+    // One that is there but will not start costs time, so try it less and less often.
+    retry = there && !good ? min<uint32_t>(retry * 2, 16000) : 1000;
+    tried = heard = millis();
+    if (good && !ok) misses = 0;
+    set_up = good;
+    if (good) ok = true; else miss();
+    return ok;
+  }
+  void update() final {
+    before();
+    uint32_t wait = !ok ? retry : misses ? 50 : every;
+    if (millis() - tried < wait) return;
+    if (!ok || !set_up) begin();
+    else talk([this] { return poll(); });
+  }
+
+ protected:
+  virtual bool start() = 0;  // sets the part up, also after it was unplugged
+  virtual bool poll() = 0;   // takes a reading; false if there was no proper answer
+  virtual void before() {}   // every update, for fields that are true for one loop
+
+  // Also for traffic outside update(), such as drawing.
+  template <typename F> void talk(F f) {
+    if (!ok) return;
+    bus.turn(1);
+    bool good = f() && !bus.failed;
+    bus.turn();
+    tried = millis();
+    if (good) misses = 0; else miss();
+  }
+  // For parts that say when a reading is ready: call fresh() with each one. If
+  // none came for this long, the part is stuck and is treated as lost.
+  void fresh() { heard = millis(); }
+  bool stuck(uint32_t ms) {
+    if (millis() - heard < ms) return false;
+    misses = 3;
+    return true;
+  }
+
+ private:
+  const uint16_t every;
+  bool set_up = false;
+  uint8_t misses = 0;
+  uint32_t tried = 0, heard = 0, retry = 1000;
+  void miss() {
+    set_up = false;
+    if (misses < 3) misses++;
+    if (misses == 3 || !ok) lose();
+  }
+};
+#endif
+
+// Ignores the chatter of switch contacts. A level counts once it has been steady
+// for SETTLE ms. Presses are counted, so none is lost while the program is busy.
+struct Debounce {
+  static constexpr uint32_t SETTLE = 15;
+  volatile bool down = false, level = false;
+  volatile uint8_t presses = 0;
+  volatile uint32_t changed = 0;
+  void rest(uint32_t now) {
+    if (level == down || now - changed < SETTLE) return;
+    down = level;
+    if (down) presses = presses + 1;
+  }
+  void change(uint32_t now, bool to) {
+    rest(now);
+    level = to;
+    changed = now;
+  }
+  bool take() {
+    if (!presses) return false;
+    presses = presses - 1;
+    return true;
+  }
 };

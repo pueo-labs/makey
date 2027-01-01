@@ -23,7 +23,9 @@ pub struct Product {
     pub name: String,
     pub url: String,
     pub price_usd: f64,
-    pub in_stock: bool,
+    /// Empty when the shop's stock could not be read.
+    #[serde(default)]
+    pub in_stock: Option<bool>,
     pub checked: String,
 }
 
@@ -123,8 +125,12 @@ pub struct Part {
     pub pins: Vec<HeaderPin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usb: Option<Usb>,
+    /// Extra products this needs, by their name in `extras`.
+    pub also: Vec<String>,
     pub pio_board: String,
     pub qemu_machine: String,
+    /// The emulator program: "qemu-esp" or "qemu-esp-riscv".
+    pub emulator: String,
     pub mcu: String,
     pub input_only: Vec<u8>,
     pub strapping: Vec<u8>,

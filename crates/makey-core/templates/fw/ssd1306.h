@@ -1,11 +1,10 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 // 128x64 screen. Draw on .canvas with any Adafruit GFX call, then call show().
-struct ScreenPart : Part {
-  uint8_t address;
+struct ScreenPart : I2cPart {
   const char *label;
   GFXcanvas1 canvas{128, 64};
-  ScreenPart(const char *l, uint8_t a) : address(a), label(l) {}
+  ScreenPart(const char *l, uint8_t a) : I2cPart(a, 100), label(l) { clear(); }
   void clear() {
     canvas.fillScreen(0);
     canvas.setTextColor(1);
@@ -36,16 +35,23 @@ struct ScreenPart : Part {
     Serial.println(line);
   }
 #else
-  Adafruit_SSD1306 panel{128, 64, &Wire, -1};
-  bool begin() override {
-    clear();
-    return ok = i2c_present(address) && panel.begin(SSD1306_SWITCHCAPVCC, address);
-  }
+  Adafruit_SSD1306 panel{128, 64, &bus, -1};
   void show() {
-    if (!ok) return;
+    talk([this] { return draw(); });
+  }
+
+ protected:
+  // Also shows the last picture again on a screen that was unplugged.
+  bool start() override { return panel.begin(SSD1306_SWITCHCAPVCC, address) && draw(); }
+  bool poll() override { return i2c_present(address); }
+  bool draw() {
+    // A screen that lost power for a moment answers but is off, so switch it on each
+    // time: charge pump, memory layout, orientation, on.
+    for (uint8_t c : {0x8D, 0x14, 0x20, 0x00, 0xA1, 0xC8, 0xAF}) panel.ssd1306_command(c);
     panel.clearDisplay();
     panel.drawBitmap(0, 0, canvas.getBuffer(), 128, 64, SSD1306_WHITE);
     panel.display();
+    return true;
   }
 #endif
 };

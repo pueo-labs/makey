@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -111,7 +112,14 @@ pub fn load(root: &Path) -> MakeyResult<BuildFile> {
 }
 
 /// Writes a new build file. Never overwrites one.
-pub fn new_project(root: &Path, name: &str, idea: &str, with: &[String]) -> MakeyResult<PathBuf> {
+pub fn new_project(
+    root: &Path,
+    name: &str,
+    idea: &str,
+    with: &[String],
+    board: &str,
+    copies: u32,
+) -> MakeyResult<PathBuf> {
     let bad = |m: String| MakeyError::InvalidInput(m);
     let mut parts: Vec<design::PartUse> = Vec::new();
     for w in with {
@@ -151,11 +159,13 @@ pub fn new_project(root: &Path, name: &str, idea: &str, with: &[String]) -> Make
     let file = BuildFile {
         name: name.to_string(),
         idea: idea.to_string(),
-        board: "auto".into(),
+        board: board.into(),
+        // With no parts, the radio is all there is.
+        wireless: parts.is_empty(),
         parts,
+        copies,
         case: design::CaseOptions::default(),
         carrier: "auto".into(),
-        wireless: false,
         how_to_use: Vec::new(),
     };
     let path = save(root, &file, false)?;
@@ -196,7 +206,7 @@ pub fn preview(file: &BuildFile) -> MakeyResult<Value> {
         })
         .collect();
     Ok(json!({
-        "name": d.name, "board": d.board.id, "parts": parts, "carrier_pcb": d.carrier, "power": d.power,
+        "name": d.name, "board": d.board.id, "copies": d.copies, "parts": parts, "carrier_pcb": d.carrier, "power": d.power,
         "case_mm": l.outer.map(|v| (v * 10.0).round() / 10.0), "cables": cables, "notes": d.notes, "shopping": shopping,
     }))
 }
@@ -208,12 +218,22 @@ pub(super) fn write(path: &Path, data: &[u8]) -> MakeyResult<()> {
     if fs::read(path).is_ok_and(|old| old == data) {
         return Ok(()); // keeps timestamps, so the compiler can skip work
     }
-    let tmp = path.with_extension("makey-tmp");
-    let mut f = fs::File::create(&tmp)?;
-    f.write_all(data)?;
-    f.sync_all()?;
-    fs::rename(&tmp, path)?;
-    Ok(())
+    // A new name that must not exist yet, so a planted link is never followed.
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let tmp = path.with_extension(format!(
+        "{}-{}.makey-tmp",
+        std::process::id(),
+        COUNT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut f = fs::File::create_new(&tmp)?;
+    let done = f
+        .write_all(data)
+        .and_then(|()| f.sync_all())
+        .and_then(|()| fs::rename(&tmp, path));
+    if done.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(done?)
 }
 
 /// `build/` holds only generated files. Refuse to clear a folder that Makey
@@ -577,8 +597,18 @@ fn make_firmware(d: &Design, root: &Path, build: &Path) -> MakeyResult<FirmwareR
             .push(no_tool("firmware_boot", "Firmware test run", "PlatformIO"));
         return Ok(out);
     };
-    let app = fs::read_to_string(dir.join("src/app.cpp"))?;
-    if let Some(word) = uses_radio(&app).filter(|_| !d.wireless) {
+    let mut code = String::new();
+    for f in fs::read_dir(dir.join("src"))? {
+        let path = f?.path();
+        if path
+            .extension()
+            .is_some_and(|e| ["cpp", "h", "hpp", "c", "ino"].iter().any(|x| e == *x))
+        {
+            code += &fs::read_to_string(&path)?;
+            code.push('\n');
+        }
+    }
+    if let Some(word) = uses_radio(&code).filter(|_| !d.wireless) {
         out.checks.push(
             Check::new(
                 "firmware_build",
@@ -586,7 +616,7 @@ fn make_firmware(d: &Design, root: &Path, build: &Path) -> MakeyResult<FirmwareR
                 "The program uses wireless but the design does not allow for it",
             )
             .with(vec![format!(
-                "app.cpp mentions {word}. Add \"wireless\": true to {BUILD_FILENAME} so its current is counted."
+                "The program includes {word}. Add \"wireless\": true to {BUILD_FILENAME} so its current is counted."
             )]),
         );
         out.checks.push(Check::new(
@@ -653,7 +683,7 @@ fn make_firmware(d: &Design, root: &Path, build: &Path) -> MakeyResult<FirmwareR
         Status::Pass,
         format!("Firmware compiles for {}.", d.board.id),
     ));
-    let Some(qemu) = toolchain::find("qemu-esp") else {
+    let Some(qemu) = toolchain::find(&d.board.emulator) else {
         out.checks.push(no_tool(
             "firmware_boot",
             "Firmware test run",
@@ -709,7 +739,11 @@ fn make_firmware(d: &Design, root: &Path, build: &Path) -> MakeyResult<FirmwareR
     let names: Vec<String> = d.parts.iter().map(|p| p.id.clone()).collect();
     let problems = judge_boot(&r.output, &names);
     out.checks.push(if problems.is_empty() {
-        Check::new("firmware_boot", Status::Pass, "Your program boots in Espressif's emulator, starts every part with made-up readings and keeps running.")
+        Check::new("firmware_boot", Status::Pass, if names.is_empty() {
+            "Your program boots in Espressif's emulator and keeps running."
+        } else {
+            "Your program boots in Espressif's emulator, starts every part with made-up readings and keeps running."
+        })
     } else {
         let mut details = problems;
         details.extend(
@@ -1069,7 +1103,16 @@ pub fn make(root: &Path, opts: Options) -> MakeyResult<Report> {
     let l = case::layout(&d)?;
     let cables = guide::cables(&l).map_err(MakeyError::InvalidInput)?;
     let shopping = guide::shopping(&d, &l, &cables);
-    for p in ["firmware", "firmware/src"] {
+    // PlatformIO runs build scripts it finds in these folders, even if the
+    // program never uses them.
+    for p in ["firmware/lib", "firmware/boards", "firmware/variants"] {
+        if fs::read_dir(root.join(p)).is_ok_and(|mut f| f.next().is_some()) {
+            return Err(MakeyError::InvalidInput(format!(
+                "{p} can hold scripts that run on your computer during a build. Put the code you need in firmware/src and remove {p}"
+            )));
+        }
+    }
+    for p in ["firmware", "firmware/src", "firmware/.pio"] {
         if fs::symlink_metadata(root.join(p)).is_ok_and(|m| m.file_type().is_symlink()) {
             return Err(MakeyError::InvalidInput(format!(
                 "{p} must be a plain folder, not a link"
@@ -1140,8 +1183,15 @@ pub fn make(root: &Path, opts: Options) -> MakeyResult<Report> {
         "design",
         Status::Pass,
         format!(
-            "Every part has its own address or pins on {}, and the worst case draws {:.0} of {:.0} mA.",
-            d.board.id, d.power.total_ma, d.power.budget_ma
+            "{} on {}, and the worst case draws {:.0} of {:.0} mA.",
+            if d.parts.is_empty() {
+                "The design works"
+            } else {
+                "Every part has its own address or pins"
+            },
+            d.board.id,
+            d.power.total_ma,
+            d.power.budget_ma
         ),
     )];
     checks.extend(case_r.checks);

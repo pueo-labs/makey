@@ -21,9 +21,10 @@ Prices and stock come from the maker's product data on `catalog_date`.
 ## Adding a part
 
 1. Add an entry to `CURATED` in `build_catalog.py`, with its product number, board file, I2C addresses and current.
-2. Add a driver in `crates/makey-core/templates/fw/`, with a real and a simulated version, and list it in `firmware.rs` with an exact library version.
+2. Add a driver in `crates/makey-core/templates/fw/`, with a real and a simulated version. An I2C driver extends `I2cPart` and fills in `start()`, `poll()` and `forget()`; the rest, such as noticing a pulled cable, is shared. List it in `firmware.rs` with an exact library version.
 3. Run the script, then `cargo test`. The tests place the new part in hundreds of random builds.
-4. Add it to a set in [`scripts/check-drivers.sh`](../scripts/check-drivers.sh) and run that. It compiles every driver for both controllers and runs each in the emulator.
+4. Add it to a set in [`scripts/check-drivers.sh`](../scripts/check-drivers.sh) and run that. It compiles every driver for both Feather controllers and runs each in the emulator.
+5. Add a made-up version of its chip to `scripts/firmware-host/` and run [`scripts/check-firmware-host.sh`](../scripts/check-firmware-host.sh). It runs the real driver and library on your computer and pulls the cable at every moment.
 
 Parts with a display need `face: "bottom"` if the display is on the back of the board file, or the case will be mirrored.
 

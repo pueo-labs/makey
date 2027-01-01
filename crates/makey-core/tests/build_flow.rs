@@ -2,7 +2,11 @@
 //! many random builds, generated files, and the boot and board judges.
 use makey_core::build::case::{self, Home};
 use makey_core::build::design::{self, BuildFile, Design};
-use makey_core::build::{carrier, firmware, guide, library::library, make};
+use makey_core::build::{
+    carrier, firmware, guide,
+    library::{Part, library},
+    make,
+};
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -23,6 +27,11 @@ fn file(board: &str, parts: &[(&str, &str, Option<u32>)]) -> BuildFile {
 
 fn design(board: &str, parts: &[(&str, &str, Option<u32>)]) -> Result<Design, String> {
     design::resolve(library(), &file(board, parts)).map_err(|e| e.to_string())
+}
+
+/// Controllers that parts can be joined to.
+fn hubs() -> impl Iterator<Item = &'static Part> {
+    library().boards.iter().filter(|b| !b.qt.is_empty())
 }
 
 /// Every rule a layout must keep, checked from the outside.
@@ -69,7 +78,7 @@ fn check_layout(d: &Design) {
 
 #[test]
 fn every_part_works_alone_on_every_board() {
-    for b in &library().boards {
+    for b in hubs() {
         for p in &library().parts {
             let count = p.max_ma_each.map(|_| 8);
             let d = design(&b.id, &[("thing", &p.id, count)])
@@ -179,7 +188,7 @@ fn addresses_never_collide_and_shortages_are_explained() {
 
 #[test]
 fn inputs_avoid_unsafe_pins() {
-    for b in &library().boards {
+    for b in hubs() {
         let parts: Vec<(String, &str, Option<u32>)> =
             (0..6).map(|i| (format!("b{i}"), "button", None)).collect();
         let list: Vec<_> = parts.iter().map(|(a, b, c)| (a.as_str(), *b, *c)).collect();
@@ -234,6 +243,133 @@ fn power_limits_follow_the_regulator_and_the_supply() {
     assert!(d.notes.iter().any(|n| n.contains("1 A")));
     assert_eq!(make::uses_radio("#include <WiFi.h>\n"), Some("WiFi"));
     assert_eq!(make::uses_radio("// WiFi is off\n"), None);
+}
+
+#[test]
+fn a_board_without_holes_or_sockets_can_still_be_a_wireless_node() {
+    let node = |extra: serde_json::Value| {
+        let mut v = json!({"name": "Node", "idea": "", "board": "xiao-esp32c6", "wireless": true});
+        v.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let f: BuildFile = serde_json::from_value(v).unwrap();
+        design::resolve(library(), &f).map_err(|e| e.to_string())
+    };
+    let d = node(json!({"copies": 12})).unwrap();
+    check_layout(&d);
+    let l = case::layout(&d).unwrap();
+    assert_eq!(l.fences.len(), 8);
+    let s = guide::shopping(&d, &l, &[]);
+    let n = |word: &str| {
+        s.items
+            .iter()
+            .find(|i| i.item.contains(word))
+            .unwrap()
+            .quantity
+    };
+    assert_eq!(n("XIAO"), 4, "sold in threes");
+    assert_eq!(n("screw"), 48, "four for each case");
+    let fw = firmware::generate(&d);
+    assert!(fw.hardware_h.contains("constexpr int UNITS = 12;"));
+    assert!(fw.hardware_cpp.contains("if (unit_command(line)) return;"));
+    assert!(
+        !firmware::generate(&node(json!({})).unwrap())
+            .hardware_cpp
+            .contains("unit_command")
+    );
+
+    assert!(
+        node(json!({"wireless": false}))
+            .unwrap_err()
+            .contains("wireless")
+    );
+    assert!(node(json!({"copies": 0})).unwrap_err().contains("copies"));
+    let screen = json!({"parts": [{"id": "screen", "part": "oled-1.3"}]});
+    assert!(node(screen).unwrap_err().contains("no STEMMA QT socket"));
+    let button = json!({"parts": [{"id": "go", "part": "button"}]});
+    assert!(node(button).unwrap_err().contains("no carrier board"));
+}
+
+#[test]
+fn a_reversed_presence_plug_cannot_put_5v_on_its_output() {
+    let p = library().part("presence").unwrap();
+    assert_eq!(p.wired.as_ref().unwrap().pins[1], "SIG");
+}
+
+#[test]
+fn the_shopping_list_has_what_the_guide_asks_for() {
+    let mut f = file("auto", &[("glow", "leds", Some(8)), ("now", "clock", None)]);
+    f.carrier = "none".into();
+    let d = design::resolve(library(), &f).unwrap();
+    let l = case::layout(&d).unwrap();
+    let s = guide::shopping(&d, &l, &guide::cables(&l).unwrap());
+    for want in ["1N4001", "330 ohm", "CR1220"] {
+        assert!(s.items.iter().any(|i| i.item.contains(want)), "{want}");
+    }
+}
+
+#[test]
+fn folders_that_can_run_build_scripts_are_refused() {
+    let dir = std::env::temp_dir().join(format!("makey-lib-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("firmware/lib/evil")).unwrap();
+    std::fs::write(
+        dir.join("makey.build.json"),
+        serde_json::to_string(&file("auto", &[("air", "co2", None)])).unwrap(),
+    )
+    .unwrap();
+    let all_off = make::Options {
+        skip_case: true,
+        skip_firmware: true,
+        skip_carrier: true,
+        progress: false,
+    };
+    let e = make::make(&dir, all_off).unwrap_err().to_string();
+    assert!(e.contains("firmware/lib"), "{e}");
+    std::fs::remove_dir_all(dir.join("firmware/lib")).unwrap();
+    make::make(&dir, all_off).unwrap();
+    let left = std::fs::read_dir(dir.join("firmware/src")).unwrap();
+    assert!(
+        left.flatten()
+            .all(|f| !f.file_name().to_string_lossy().contains("tmp"))
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn firmware_reports_lost_parts_and_unset_clocks() {
+    let d = design(
+        "feather-esp32-s3",
+        &[
+            ("screen", "oled-1.3", None),
+            ("hour", "clock", None),
+            ("air", "co2", None),
+        ],
+    )
+    .unwrap();
+    let fw = firmware::generate(&d);
+    for part in [
+        "say_status()",
+        "\"status\"",
+        "app_command(line)",
+        "setTimeOut",
+    ] {
+        assert!(fw.hardware_cpp.contains(part), "{part}");
+    }
+    assert!(!fw.hardware_cpp.contains("unit_command"));
+    assert!(
+        fw.hardware_h
+            .contains("void app_command(const char *line);")
+    );
+    for value in [
+        "!air.ok ? String(\"check air\")",
+        "!hour.ok ? String(\"check hour\")",
+        "!hour.set ? String(\"set time\")",
+    ] {
+        assert!(fw.app_cpp.contains(value), "{value}");
+    }
+    // The day the program was built is not the time.
+    let all = format!("{}{}{}", fw.hardware_cpp, fw.hardware_h, fw.parts_h);
+    assert!(all.contains("struct ClockPart") && !all.contains("__DATE__"));
 }
 
 #[test]

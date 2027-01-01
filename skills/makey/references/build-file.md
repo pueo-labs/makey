@@ -25,9 +25,10 @@
 | `case.printer_mm` | Build volume of the person's printer. Ask if the case is large. |
 | `carrier` | `auto` makes a circuit board when a part needs wires. `none` solders wires straight to the controller. |
 | `wireless` | `true` if the program uses Wi-Fi or Bluetooth, so its extra current is counted. Default `false`. |
+| `copies` | How many to make, 1 to 50, for things that work as a group. Default 1. The program is the same on every board and reads its number from `unit`. |
 | `how_to_use` | Lines for the guide: where to put it, and what each control does. Write these once the program is finished. |
 
-Only `name`, `idea` and `parts` are required. Unknown fields are refused.
+Only `name`, `idea` and `parts` are required. `parts` may be left out when `wireless` is true: a radio node needs nothing else. `xiao-esp32c6` is the small, cheap choice for that; it takes no other parts yet. Unknown fields are refused.
 
 ## When the design is refused
 
