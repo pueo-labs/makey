@@ -271,11 +271,11 @@ fn a_board_without_holes_or_sockets_can_still_be_a_wireless_node() {
     assert_eq!(n("screw"), 48, "four for each case");
     let fw = firmware::generate(&d);
     assert!(fw.hardware_h.contains("constexpr int UNITS = 12;"));
-    assert!(fw.hardware_cpp.contains("unit_listen();"));
+    assert!(fw.hardware_cpp.contains("if (unit_command(line)) return;"));
     assert!(
         !firmware::generate(&node(json!({})).unwrap())
             .hardware_cpp
-            .contains("unit_listen")
+            .contains("unit_command")
     );
 
     assert!(
@@ -288,6 +288,43 @@ fn a_board_without_holes_or_sockets_can_still_be_a_wireless_node() {
     assert!(node(screen).unwrap_err().contains("no STEMMA QT socket"));
     let button = json!({"parts": [{"id": "go", "part": "button"}]});
     assert!(node(button).unwrap_err().contains("no carrier board"));
+}
+
+#[test]
+fn firmware_reports_lost_parts_and_unset_clocks() {
+    let d = design(
+        "feather-esp32-s3",
+        &[
+            ("screen", "oled-1.3", None),
+            ("hour", "clock", None),
+            ("air", "co2", None),
+        ],
+    )
+    .unwrap();
+    let fw = firmware::generate(&d);
+    for part in [
+        "say_status()",
+        "\"status\"",
+        "app_command(line)",
+        "setTimeOut",
+    ] {
+        assert!(fw.hardware_cpp.contains(part), "{part}");
+    }
+    assert!(!fw.hardware_cpp.contains("unit_command"));
+    assert!(
+        fw.hardware_h
+            .contains("void app_command(const char *line);")
+    );
+    for value in [
+        "!air.ok ? String(\"check air\")",
+        "!hour.ok ? String(\"check hour\")",
+        "!hour.set ? String(\"set time\")",
+    ] {
+        assert!(fw.app_cpp.contains(value), "{value}");
+    }
+    // The day the program was built is not the time.
+    let all = format!("{}{}{}", fw.hardware_cpp, fw.hardware_h, fw.parts_h);
+    assert!(all.contains("struct ClockPart") && !all.contains("__DATE__"));
 }
 
 #[test]
