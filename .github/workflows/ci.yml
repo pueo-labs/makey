@@ -54,6 +54,8 @@ jobs:
           cargo build --workspace
           BIN="$CARGO_TARGET_DIR/debug/makey"
           test -x "$BIN"
+          # The real drivers and libraries, against made-up chips that get unplugged.
+          scripts/check-firmware-host.sh "$BIN"
 
           "$BIN" doctor --json
           "$BIN" catalog --json

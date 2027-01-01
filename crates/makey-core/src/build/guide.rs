@@ -446,7 +446,7 @@ pub fn html(g: &GuideInput) -> String {
     b.push_str(if d.parts.is_empty() {
         "<p>It should print <code>MAKEY READY</code>.</p>"
     } else {
-        "<p>Each part should print <code>ok</code>. <code>MISSING</code> means a cable, address or power problem on that part. Fix it before going on.</p>"
+        "<p>Each part should print <code>ok</code>. <code>MISSING</code> means a cable, address or power problem on that part. Unplug, fix it, and it is found again within seconds.</p>"
     });
     b.push_str("<p>If you missed those lines, type <code>status</code> and press Enter.</p>");
     if d.parts.iter().any(|p| p.part.driver == "ds3231") {

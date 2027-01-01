@@ -36,12 +36,15 @@ void app_loop() {
 
   glow.brightness(level * level);   // eyes notice small changes in dim light most
   glow.fill(255, 120, 30);
+  if (!sun.ok) glow.set(0, 255, 0, 0);  // one red light: check the light sensor's cable
   glow.show();
 }
 
-// Test run only: dark, someone walks by, then the button is pressed.
+// Test run only: dark, someone walks by, the button is pressed, and the light
+// sensor comes loose.
 void app_simulate(uint32_t ms) {
   sun.lux = 3;
+  if (ms > 16000) sun.lose();
   someone.present = ms > 2000 && ms < 4000;
   mode.clicked = sim_at(13000);
 }
