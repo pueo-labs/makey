@@ -21,7 +21,11 @@ pub struct BuildFile {
     pub idea: String,
     #[serde(default = "auto")]
     pub board: String,
+    #[serde(default)]
     pub parts: Vec<PartUse>,
+    /// How many to make. Each copy gets a number, which the program can read.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub copies: u32,
     #[serde(default)]
     pub case: CaseOptions,
     /// "auto" makes a carrier PCB only when something needs wiring to pins.
@@ -33,6 +37,15 @@ pub struct BuildFile {
     /// Shown in the guide: where to put it and what each control does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub how_to_use: Vec<String>,
+}
+
+fn one() -> u32 {
+    1
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
+fn is_one(n: &u32) -> bool {
+    *n == 1
 }
 
 fn auto() -> String {
@@ -95,6 +108,7 @@ pub struct Design {
     pub idea: String,
     pub board: Part,
     pub parts: Vec<Placed>,
+    pub copies: u32,
     pub carrier: bool,
     pub wireless: bool,
     pub how_to_use: Vec<String>,
@@ -133,6 +147,7 @@ const RESERVED_IDS: &[&str] = &[
     "float",
     "for",
     "hardware",
+    "unit",
     "if",
     "int",
     "long",
@@ -252,8 +267,13 @@ pub fn resolve(lib: &Library, b: &BuildFile) -> MakeyResult<Design> {
     if b.idea.len() > 2000 {
         return Err(bad("idea must be at most 2000 characters"));
     }
-    if b.parts.is_empty() || b.parts.len() > 12 {
-        return Err(bad("parts must list 1 to 12 entries; run `makey parts`"));
+    if b.parts.len() > 12 || (b.parts.is_empty() && !b.wireless) {
+        return Err(bad(
+            "parts must list 1 to 12 entries; run `makey parts`. Only a wireless device can have none",
+        ));
+    }
+    if !(1..=50).contains(&b.copies) {
+        return Err(bad("copies must be 1 to 50"));
     }
     if !(1.6..=5.0).contains(&b.case.wall_mm) {
         return Err(bad("case.wall_mm must be between 1.6 and 5.0"));
@@ -308,7 +328,7 @@ pub fn resolve(lib: &Library, b: &BuildFile) -> MakeyResult<Design> {
                         .iter()
                         .filter(|p| p.address_change.is_some())
                         .count(),
-                    !prod.is_some_and(|p| p.in_stock),
+                    prod.is_none_or(|p| p.in_stock == Some(false)),
                     prod.map_or(u64::MAX, |p| (p.price_usd * 100.0) as u64),
                 );
                 if best.as_ref().is_none_or(|(k, _)| key < *k) {
@@ -325,6 +345,21 @@ pub fn resolve(lib: &Library, b: &BuildFile) -> MakeyResult<Design> {
 
 fn resolve_on(lib: &Library, b: &BuildFile, board: &Part) -> MakeyResult<Design> {
     let mut notes = Vec::new();
+    for u in &b.parts {
+        let p = lib.part(&u.part)?;
+        if board.qt.is_empty() && !p.i2c.is_empty() {
+            return Err(bad(format!(
+                "{} has no STEMMA QT socket for '{}'",
+                board.id, u.id
+            )));
+        }
+        if board.qt.is_empty() && p.wired.is_some() {
+            return Err(bad(format!(
+                "'{}' needs wires, and Makey has no carrier board for {} yet",
+                u.id, board.id
+            )));
+        }
+    }
     let mut placed: Vec<Placed> = b
         .parts
         .iter()
@@ -386,12 +421,19 @@ fn resolve_on(lib: &Library, b: &BuildFile, board: &Part) -> MakeyResult<Design>
     if placed.iter().any(|p| p.part.driver == "drv2605") {
         notes.push("The haptic part needs a small vibration motor soldered to its two motor pads. It is not in the priced list.".into());
     }
+    if b.copies > 1 {
+        notes.push(format!(
+            "Makes {} copies. Number them 0 to {} once, as step 3 of the guide shows.",
+            b.copies,
+            b.copies - 1
+        ));
+    }
     for p in board
         .product
         .iter()
         .chain(placed.iter().filter_map(|p| p.part.product.as_ref()))
     {
-        if !p.in_stock {
+        if p.in_stock == Some(false) {
             notes.push(format!("{} was out of stock on {}.", p.name, p.checked));
         }
     }
@@ -402,6 +444,7 @@ fn resolve_on(lib: &Library, b: &BuildFile, board: &Part) -> MakeyResult<Design>
         idea: b.idea.trim().to_string(),
         board: board.clone(),
         parts: placed,
+        copies: b.copies,
         carrier,
         wireless: b.wireless,
         how_to_use: b.how_to_use.clone(),

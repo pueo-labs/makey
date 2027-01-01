@@ -90,15 +90,21 @@ pub fn shopping(d: &Design, l: &Layout, cables: &[Cable]) -> Shopping {
         Some(w) => w.0 += n,
         None => wanted.push((n, p.clone())),
     };
-    d.board.product.iter().for_each(|p| add(p, 1));
+    let copies = d.copies;
+    if let Some(p) = &d.board.product {
+        add(p, copies.div_ceil(d.board.per_product.unwrap_or(1)));
+    }
     for p in &d.parts {
         if let Some(prod) = &p.part.product {
-            add(prod, p.count.div_ceil(p.part.per_product.unwrap_or(1)));
+            add(
+                prod,
+                (p.count * copies).div_ceil(p.part.per_product.unwrap_or(1)),
+            );
         }
     }
     for c in cables {
         if let Some(p) = lib.extras.get(&format!("cable-{}", c.length_mm)) {
-            add(p, 1);
+            add(p, copies);
         }
     }
     let mut items: Vec<Line> = wanted
@@ -108,14 +114,14 @@ pub fn shopping(d: &Design, l: &Layout, cables: &[Cable]) -> Shopping {
             item: p.name,
             url: Some(p.url),
             price_usd: Some((p.price_usd * f64::from(n) * 100.0).round() / 100.0),
-            in_stock: Some(p.in_stock),
+            in_stock: p.in_stock,
         })
         .collect();
     let priced_total_usd =
         (items.iter().filter_map(|i| i.price_usd).sum::<f64>() * 100.0).round() / 100.0;
     let mut plain = |n: usize, s: &str| {
         items.push(Line {
-            quantity: n as u32,
+            quantity: n as u32 * copies,
             item: s.into(),
             url: None,
             price_usd: None,
@@ -128,6 +134,9 @@ pub fn shopping(d: &Design, l: &Layout, cables: &[Cable]) -> Shopping {
     );
     for _ in d.parts.iter().filter(|p| p.part.driver == "seesaw_encoder") {
         plain(1, "push-on knob for a 6 mm shaft");
+    }
+    if !l.fences.is_empty() {
+        plain(1, "2 cm of double-sided foam tape, about 1 mm thick");
     }
     plain(1, "USB-C data cable and a 5 V USB supply");
     if d.carrier {
@@ -298,10 +307,10 @@ pub fn html(g: &GuideInput) -> String {
             Some(u) => format!("<a href=\"{}\">{}</a>", esc(u), esc(&i.item)),
             None => esc(&i.item),
         };
-        let stock = if i.in_stock == Some(false) {
-            " <span class=\"fail\">out of stock</span>"
-        } else {
-            ""
+        let stock = match (i.in_stock, &i.url) {
+            (Some(false), _) => " <span class=\"fail\">out of stock</span>",
+            (None, Some(_)) => " (check stock)",
+            _ => "",
         };
         let price = i.price_usd.map_or(String::new(), |p| format!("${p:.2}"));
         let _ = write!(
@@ -325,6 +334,13 @@ pub fn html(g: &GuideInput) -> String {
     );
     if let Some(p) = g.print_summary {
         let _ = write!(b, "<p>{}</p>", esc(p));
+    }
+    if d.copies > 1 {
+        let _ = write!(
+            b,
+            "<p>That is for one. Print {} of each, but try one first.</p>",
+            d.copies
+        );
     }
 
     b.push_str("<h2>3. Test on the table</h2>");
@@ -393,7 +409,19 @@ pub fn html(g: &GuideInput) -> String {
             b.push_str("<p>Buttons and piezo buzzers work either way round.</p>");
         }
     }
-    b.push_str("<p>Plug in USB, then load the firmware and watch it start:</p><pre>~/.local/share/makey/bin/pio run -d firmware -e board -t upload\n~/.local/share/makey/bin/pio device monitor -d firmware -e board</pre><p>Each part should print <code>ok</code>. <code>MISSING</code> means a cable, address or power problem on that part. Fix it before going on.</p>");
+    b.push_str("<p>Plug in USB, then load the firmware and watch it start:</p><pre>~/.local/share/makey/bin/pio run -d firmware -e board -t upload\n~/.local/share/makey/bin/pio device monitor -d firmware -e board</pre>");
+    b.push_str(if d.parts.is_empty() {
+        "<p>It should print <code>MAKEY READY</code>.</p>"
+    } else {
+        "<p>Each part should print <code>ok</code>. <code>MISSING</code> means a cable, address or power problem on that part. Fix it before going on.</p>"
+    });
+    if d.copies > 1 {
+        let _ = write!(
+            b,
+            "<p>Load the same program onto every board. Then give each its number: in the monitor, type <code>unit 0</code> and press Enter, <code>unit 1</code> on the next, up to <code>unit {}</code>. Write the number on the case.</p>",
+            d.copies - 1
+        );
+    }
     if !g.screens.is_empty() {
         b.push_str(
             "<p>The screen in the emulator, with made-up readings:</p><div class=\"screens\">",
@@ -419,11 +447,20 @@ pub fn html(g: &GuideInput) -> String {
         }
         v
     };
-    let _ = write!(
-        b,
-        "<li>Unplug USB. Screw {} to the posts in the base, with the USB socket facing its opening. Tighten gently; the screws cut their own thread.</li>",
-        esc(&and_list(&owners(Home::Base)))
-    );
+    if !g.layout.fences.is_empty() {
+        b.push_str("<li>Unplug USB. Put the foam tape on the floor of the base between the four posts, stacked until it is just higher than them. Press the controller down inside its frame, with the USB socket facing its opening.</li>");
+    }
+    let screwed: Vec<&str> = owners(Home::Base)
+        .into_iter()
+        .filter(|o| g.layout.fences.is_empty() || *o != "controller")
+        .collect();
+    if !screwed.is_empty() {
+        let _ = write!(
+            b,
+            "<li>Unplug USB. Screw {} to the posts in the base, with the USB socket facing its opening. Tighten gently; the screws cut their own thread.</li>",
+            esc(&and_list(&screwed))
+        );
+    }
     let lid = owners(Home::Lid);
     if !lid.is_empty() {
         let _ = write!(
@@ -435,7 +472,11 @@ pub fn html(g: &GuideInput) -> String {
     if d.parts.iter().any(|p| p.part.mount == "external") {
         b.push_str("<li>Feed the wires of the outside parts through the side opening and tie a knot or cable tie inside as strain relief.</li>");
     }
-    b.push_str("<li>Reconnect the cables with the lid beside the base, plug in USB and check that everything still says <code>ok</code>.</li><li>Close the lid without pinching a cable and fit the four corner screws.</li></ol>");
+    b.push_str(if g.cables.is_empty() {
+        "<li>Plug in USB and check that it still starts.</li><li>Close the lid and fit the four corner screws.</li></ol>"
+    } else {
+        "<li>Reconnect the cables with the lid beside the base, plug in USB and check that everything still says <code>ok</code>.</li><li>Close the lid without pinching a cable and fit the four corner screws.</li></ol>"
+    });
 
     if !d.how_to_use.is_empty() {
         b.push_str("<h2>Using it</h2><ul>");

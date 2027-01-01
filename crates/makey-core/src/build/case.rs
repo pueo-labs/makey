@@ -80,6 +80,8 @@ pub struct Layout {
     pub mounts: Vec<Mount>,
     pub lid_holes: Vec<LidHole>,
     pub usb: [f64; 2],
+    /// Low walls around a board that has no screw holes.
+    pub fences: Vec<[f64; 6]>,
     pub cable_exits: Vec<[f64; 6]>,
     pub vents: Vec<[f64; 6]>,
     /// STEMMA QT socket positions: (owner, home, x, y, z).
@@ -273,6 +275,7 @@ pub fn layout(d: &Design) -> MakeyResult<Layout> {
         mounts: vec![],
         lid_holes: vec![],
         usb: [0.0; 2],
+        fences: vec![],
         cable_exits: vec![],
         vents: vec![],
         sockets: vec![],
@@ -318,6 +321,9 @@ pub fn layout(d: &Design) -> MakeyResult<Layout> {
                 board_z,
                 true,
             ));
+        }
+        if d.board.holes.is_empty() {
+            cradle(&mut out, board_at, board_size, board_z);
         }
     }
     push_part(
@@ -488,6 +494,49 @@ fn mount(owner: &str, home: Home, at: [f64; 2], seat_z: f64, screw: bool) -> Mou
     }
 }
 
+/// Four posts to sit on and a low wall at each corner. Foam tape holds it down.
+fn cradle(out: &mut Layout, at: [f64; 2], size: [f64; 2], z: f64) {
+    const GAP: f64 = 0.25;
+    const THICK: f64 = 1.6;
+    const LONG: f64 = 2.0;
+    let (x0, y0) = (at[0] - GAP, at[1] - GAP);
+    let (x1, y1) = (at[0] + size[0] + GAP, at[1] + size[1] + GAP);
+    let (low, high) = (out.wall - 0.5, z + 1.0);
+    for (px, py) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        let post = |k: usize, far: i32| at[k] + if far == 1 { size[k] - 2.3 } else { 2.3 };
+        out.mounts.push(mount(
+            "controller",
+            Home::Base,
+            [post(0, px), post(1, py)],
+            z,
+            false,
+        ));
+        let (ya, yb) = if py == 0 {
+            (y0, y0 + LONG)
+        } else {
+            (y1 - LONG, y1)
+        };
+        // The left ones grow out of the case wall, clear of the USB opening.
+        out.fences.push(if px == 0 {
+            [out.wall - 0.5, ya, low, x0, yb, high]
+        } else {
+            [x1, ya, low, x1 + THICK, yb, high]
+        });
+        let (ya, yb) = if py == 0 {
+            (y0 - THICK, y0)
+        } else {
+            (y1, y1 + THICK)
+        };
+        let (xa, xb) = if px == 0 {
+            (x0 + 1.0, x0 + 5.0)
+        } else {
+            (x1 - 5.0, x1 - 1.0)
+        };
+        out.fences.push([xa, ya, low, xb, yb, high]);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn push_box(
     out: &mut Layout,
     owner: &str,
@@ -590,6 +639,7 @@ pub fn case_json(name: &str, l: &Layout) -> Value {
             json!({"for": m.owner, "x": r(m.at[0]), "y": r(m.at[1]), "length": r(length), "od": POST_OD,
                    "pilot": PILOT, "depth": r((length + LID_MM - 1.0).min(6.0))})
         }).collect::<Vec<_>>(),
+        "fences": l.fences.iter().map(rb).collect::<Vec<_>>(),
         "openings": l.lid_holes.iter().map(|h| match h {
             LidHole::Round { owner, at, cut, .. } => json!({"for": owner, "shape": "round", "x": r(at[0]), "y": r(at[1]), "d": cut}),
             LidHole::Rect { owner, min, max, margin } => json!({"for": owner, "shape": "rect",

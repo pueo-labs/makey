@@ -37,6 +37,8 @@ for c in P["corner_posts"]:
     base += box(c["x"] - half, c["y"] - half, WALL / 2, c["x"] + half, c["y"] + half, BASE_H) & outline
 for p in P["base_posts"]:
     base += rod(p["x"], p["y"], WALL / 2, p["top"], p["od"])
+for f in P["fences"]:
+    base += box(*f)
 for p in P["base_posts"]:
     if p["pilot"]:
         base -= rod(p["x"], p["y"], p["top"] - p["depth"], p["top"] + 1, p["pilot"])

@@ -133,13 +133,14 @@ fn view(sandbox: &ProjectSandbox, args: &Value) -> MakeyResult<Value> {
 pub fn definitions() -> Vec<Value> {
     let build_schema = json!({
         "type": "object",
-        "required": ["name", "idea", "parts"],
+        "required": ["name", "idea"],
         "additionalProperties": false,
         "properties": {
             "name": {"type": "string"},
             "idea": {"type": "string", "description": "What it should do, in the person's own words."},
             "board": {"type": "string", "description": "\"auto\" (best) or a board id from makey_parts."},
-            "parts": {"type": "array", "minItems": 1, "maxItems": 12, "items": {
+            "copies": {"type": "integer", "minimum": 1, "maximum": 50, "description": "How many to make. Each knows its number: `unit` in the program."},
+            "parts": {"type": "array", "maxItems": 12, "description": "May be empty only when wireless is true.", "items": {
                 "type": "object", "required": ["id", "part"], "additionalProperties": false,
                 "properties": {
                     "id": {"type": "string", "description": "Name used in code, such as screen or door_button."},

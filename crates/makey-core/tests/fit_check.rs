@@ -181,3 +181,16 @@ fn parts_in_the_same_place_are_caught() {
     crowded.envelopes[other].max = crowded.envelopes[0].max;
     has(codes(&crowded, &base, &lid, BED), "PARTS_OVERLAP");
 }
+
+#[test]
+fn a_missing_board_frame_is_found() {
+    let (mut l, base, lid) = sample();
+    let c = l.envelopes[0].max;
+    let fence = [c[0] + 0.3, 20.0, 2.0, c[0] + 1.9, 22.0, 7.0];
+    l.fences.push(fence);
+    assert!(codes(&l, &base, &lid, BED).contains(&"BOARD_LOOSE"));
+    let mid = std::array::from_fn(|i| (fence[i] + fence[i + 3]) / 2.0);
+    let half = std::array::from_fn(|i| (fence[i + 3] - fence[i]) / 2.0);
+    let held = with(&base, block(mid, half));
+    assert!(!codes(&l, &held, &lid, BED).contains(&"BOARD_LOOSE"));
+}

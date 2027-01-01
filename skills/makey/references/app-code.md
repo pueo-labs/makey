@@ -49,3 +49,9 @@ void app_simulate(uint32_t ms) {
 - `sim_at(t)` is true for one loop, `t` milliseconds in. Keep the story under 18 seconds.
 - `sim_snapshot("name")` saves the next picture the program shows, up to 8. Leave half a second between them. They appear as `build/firmware/screen-1.png` and so on, with their names in the output and the guide.
 - Include the awkward states: first start, a missing part (`air.ok = false`), the alert, and after the alert.
+
+## Many copies of one device
+
+With `"copies": 12`, `hardware.h` gives you `UNITS` (12) and `unit`, this board's number from 0 to 11, or -1 until the person types `unit 3` in the serial monitor. In the test run `unit` is 0. The emulator has no radio, so keep the messages between boards in plain C++ that can also be tested alone. `examples/radio-ring` shows how.
+
+Set `status_lines = false` if another program reads the serial port.

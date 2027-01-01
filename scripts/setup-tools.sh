@@ -70,6 +70,10 @@ install_qemu() {
     fbc3bffa9fa71192847969a627a584aabe2e86d85bed4902a096ff06c2b8a815)"
   mkdir -p "$HOME_DIR/qemu"
   tar -xJf "$f" -C "$HOME_DIR/qemu" --strip-components=1
+  # The same emulator for the chips with a RISC-V core.
+  f="$(fetch "$rel/qemu-riscv32-softmmu-esp_develop_9.2.2_20261109-x86_64-linux-gnu.tar.xz" \
+    afa59465495295b8aa4f804768983fa30b0bbf33d0f68a047f9caa436b9164c0)"
+  tar -xJf "$f" -C "$HOME_DIR/qemu" --strip-components=1
   # The emulator needs libslirp, which many systems do not have.
   deb="$(fetch https://deb.debian.org/debian/pool/main/libs/libslirp/libslirp0_4.8.0-1+deb13u1_amd64.deb \
     6125698173f8be0d0de01ff897a0df3c5e50fb09f70238b26dd6574aaa0934e1)"
@@ -77,6 +81,10 @@ install_qemu() {
   shim qemu-esp <<EOF
 #!/bin/sh
 LD_LIBRARY_PATH="$HOME_DIR/qemu/lib" exec "$HOME_DIR/qemu/bin/qemu-system-xtensa" "\$@"
+EOF
+  shim qemu-esp-riscv <<EOF
+#!/bin/sh
+LD_LIBRARY_PATH="$HOME_DIR/qemu/lib" exec "$HOME_DIR/qemu/bin/qemu-system-riscv32" "\$@"
 EOF
   "$BIN/qemu-esp" --version >/dev/null || die "the emulator does not start. If a library is missing above, install SDL2, pixman and GLib.
   Debian or Ubuntu: sudo apt install libsdl2-2.0-0 libpixman-1-0 libglib2.0-0"

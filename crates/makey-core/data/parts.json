@@ -440,7 +440,8 @@
    ],
    "onboard_i2c": {},
    "wireless_ma": 250,
-   "psram": true
+   "psram": true,
+   "emulator": "qemu-esp"
   },
   {
    "id": "feather-esp32-s3",
@@ -875,6 +876,248 @@
     "0x0B": "LC709203F battery monitor (older boards)"
    },
    "wireless_ma": 250,
+   "psram": false,
+   "emulator": "qemu-esp"
+  },
+  {
+   "id": "xiao-esp32c6",
+   "kind": "board",
+   "does": "",
+   "product": {
+    "maker": "Seeed Studio",
+    "pid": 113991254,
+    "name": "Seeed Studio XIAO ESP32C6, 3 pack",
+    "url": "https://www.seeedstudio.com/XIAO-Series-and-accessories.html",
+    "price_usd": 13.04,
+    "in_stock": null,
+    "checked": "2027-01-01"
+   },
+   "per_product": 3,
+   "max_ma": 130,
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "wireless_ma": 250,
+   "size_mm": [
+    21.0,
+    17.8
+   ],
+   "holes": [],
+   "qt": [],
+   "tall": [
+    {
+     "name": "USB Type C",
+     "side": "top",
+     "box": [
+      -1.2,
+      4.9,
+      6.2,
+      12.9
+     ],
+     "tall_mm": 3.4
+    },
+    {
+     "name": "radio module",
+     "side": "top",
+     "box": [
+      6.5,
+      2.4,
+      20.8,
+      15.4
+     ],
+     "tall_mm": 3.0
+    }
+   ],
+   "geometry_basis": "outline and pin rows from the KiCad footprint; board thickness and component heights are allowances to measure",
+   "source": {
+    "repo": "https://gitlab.com/kicad/libraries/kicad-footprints",
+    "commit": "KiCad 10.0 release",
+    "file": "RF_Module.pretty/MCU_Seeed_ESP32C3.kicad_mod",
+    "sha256": "a17c15ffc2ba7187439c4190c6ea6144182f9cc076d7213410e1a231528d9a6c"
+   },
+   "pins": [
+    {
+     "header": "JP1",
+     "pin": 1,
+     "at": [
+      2.88,
+      1.28
+     ],
+     "net": "D0",
+     "role": "GPIO",
+     "gpio": 0
+    },
+    {
+     "header": "JP1",
+     "pin": 2,
+     "at": [
+      5.42,
+      1.28
+     ],
+     "net": "D1",
+     "role": "GPIO",
+     "gpio": 1
+    },
+    {
+     "header": "JP1",
+     "pin": 3,
+     "at": [
+      7.96,
+      1.28
+     ],
+     "net": "D2",
+     "role": "GPIO",
+     "gpio": 2
+    },
+    {
+     "header": "JP1",
+     "pin": 4,
+     "at": [
+      10.5,
+      1.28
+     ],
+     "net": "D3",
+     "role": "GPIO",
+     "gpio": 21
+    },
+    {
+     "header": "JP1",
+     "pin": 5,
+     "at": [
+      13.04,
+      1.28
+     ],
+     "net": "SDA",
+     "role": "GPIO",
+     "gpio": 22
+    },
+    {
+     "header": "JP1",
+     "pin": 6,
+     "at": [
+      15.58,
+      1.28
+     ],
+     "net": "SCL",
+     "role": "GPIO",
+     "gpio": 23
+    },
+    {
+     "header": "JP1",
+     "pin": 7,
+     "at": [
+      18.12,
+      1.28
+     ],
+     "net": "TX",
+     "role": "GPIO",
+     "gpio": 16
+    },
+    {
+     "header": "JP3",
+     "pin": 1,
+     "at": [
+      18.12,
+      16.52
+     ],
+     "net": "RX",
+     "role": "GPIO",
+     "gpio": 17
+    },
+    {
+     "header": "JP3",
+     "pin": 2,
+     "at": [
+      15.58,
+      16.52
+     ],
+     "net": "SCK",
+     "role": "GPIO",
+     "gpio": 19
+    },
+    {
+     "header": "JP3",
+     "pin": 3,
+     "at": [
+      13.04,
+      16.52
+     ],
+     "net": "MISO",
+     "role": "GPIO",
+     "gpio": 20
+    },
+    {
+     "header": "JP3",
+     "pin": 4,
+     "at": [
+      10.5,
+      16.52
+     ],
+     "net": "MOSI",
+     "role": "GPIO",
+     "gpio": 18
+    },
+    {
+     "header": "JP3",
+     "pin": 5,
+     "at": [
+      7.96,
+      16.52
+     ],
+     "net": "3V3",
+     "role": "3V3",
+     "gpio": null
+    },
+    {
+     "header": "JP3",
+     "pin": 6,
+     "at": [
+      5.42,
+      16.52
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "JP3",
+     "pin": 7,
+     "at": [
+      2.88,
+      16.52
+     ],
+     "net": "VBUS",
+     "role": "5V",
+     "gpio": null
+    }
+   ],
+   "usb": {
+    "at": [
+     0.0,
+     8.9
+    ],
+    "box": [
+     -1.2,
+     4.9,
+     6.2,
+     12.9
+    ],
+    "side": "left"
+   },
+   "pio_board": "seeed_xiao_esp32c6",
+   "qemu_machine": "esp32c6",
+   "emulator": "qemu-esp-riscv",
+   "mcu": "ESP32-C6",
+   "input_only": [],
+   "strapping": [
+    4,
+    5,
+    8,
+    9,
+    15
+   ],
+   "led_pins": [
+    15
+   ],
+   "onboard_i2c": {},
    "psram": false
   }
  ],

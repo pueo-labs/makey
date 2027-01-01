@@ -2,6 +2,7 @@
 #pragma once
 #include <Arduino.h>
 #include <Wire.h>
+#include <vector>
 
 // In the simulator build (MAKEY_SIMULATE) parts return changing fake readings,
 // so app.cpp can run in an emulator with no hardware attached.

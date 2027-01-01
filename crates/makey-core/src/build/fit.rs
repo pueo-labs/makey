@@ -212,6 +212,20 @@ pub fn check(l: &Layout, base: &ParsedMesh, lid: &ParsedMesh, printer: [f64; 3])
         }
     }
 
+    for f in &l.fences {
+        // Measured near the top, where the fence holds the board's edge.
+        let at = [(f[0] + f[3]) / 2.0, (f[1] + f[4]) / 2.0, f[5] - 0.3];
+        if !inside(&base.triangles, at) {
+            add(
+                "BOARD_LOOSE",
+                format!(
+                    "the wall that holds the controller is missing at ({:.1}, {:.1})",
+                    at[0], at[1]
+                ),
+            );
+        }
+    }
+
     let usb = Corridor::port("front_x_min", l.outer, l.wall, l.usb, USB_PLUG);
     if base.triangles.iter().any(|t| usb.intersects(t)) {
         add(

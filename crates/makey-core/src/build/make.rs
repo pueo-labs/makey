@@ -111,7 +111,14 @@ pub fn load(root: &Path) -> MakeyResult<BuildFile> {
 }
 
 /// Writes a new build file. Never overwrites one.
-pub fn new_project(root: &Path, name: &str, idea: &str, with: &[String]) -> MakeyResult<PathBuf> {
+pub fn new_project(
+    root: &Path,
+    name: &str,
+    idea: &str,
+    with: &[String],
+    board: &str,
+    copies: u32,
+) -> MakeyResult<PathBuf> {
     let bad = |m: String| MakeyError::InvalidInput(m);
     let mut parts: Vec<design::PartUse> = Vec::new();
     for w in with {
@@ -151,11 +158,13 @@ pub fn new_project(root: &Path, name: &str, idea: &str, with: &[String]) -> Make
     let file = BuildFile {
         name: name.to_string(),
         idea: idea.to_string(),
-        board: "auto".into(),
+        board: board.into(),
+        // With no parts, the radio is all there is.
+        wireless: parts.is_empty(),
         parts,
+        copies,
         case: design::CaseOptions::default(),
         carrier: "auto".into(),
-        wireless: false,
         how_to_use: Vec::new(),
     };
     let path = save(root, &file, false)?;
@@ -196,7 +205,7 @@ pub fn preview(file: &BuildFile) -> MakeyResult<Value> {
         })
         .collect();
     Ok(json!({
-        "name": d.name, "board": d.board.id, "parts": parts, "carrier_pcb": d.carrier, "power": d.power,
+        "name": d.name, "board": d.board.id, "copies": d.copies, "parts": parts, "carrier_pcb": d.carrier, "power": d.power,
         "case_mm": l.outer.map(|v| (v * 10.0).round() / 10.0), "cables": cables, "notes": d.notes, "shopping": shopping,
     }))
 }
@@ -577,8 +586,18 @@ fn make_firmware(d: &Design, root: &Path, build: &Path) -> MakeyResult<FirmwareR
             .push(no_tool("firmware_boot", "Firmware test run", "PlatformIO"));
         return Ok(out);
     };
-    let app = fs::read_to_string(dir.join("src/app.cpp"))?;
-    if let Some(word) = uses_radio(&app).filter(|_| !d.wireless) {
+    let mut code = String::new();
+    for f in fs::read_dir(dir.join("src"))? {
+        let path = f?.path();
+        if path
+            .extension()
+            .is_some_and(|e| ["cpp", "h", "hpp", "c", "ino"].iter().any(|x| e == *x))
+        {
+            code += &fs::read_to_string(&path)?;
+            code.push('\n');
+        }
+    }
+    if let Some(word) = uses_radio(&code).filter(|_| !d.wireless) {
         out.checks.push(
             Check::new(
                 "firmware_build",
@@ -586,7 +605,7 @@ fn make_firmware(d: &Design, root: &Path, build: &Path) -> MakeyResult<FirmwareR
                 "The program uses wireless but the design does not allow for it",
             )
             .with(vec![format!(
-                "app.cpp mentions {word}. Add \"wireless\": true to {BUILD_FILENAME} so its current is counted."
+                "The program includes {word}. Add \"wireless\": true to {BUILD_FILENAME} so its current is counted."
             )]),
         );
         out.checks.push(Check::new(
@@ -653,7 +672,7 @@ fn make_firmware(d: &Design, root: &Path, build: &Path) -> MakeyResult<FirmwareR
         Status::Pass,
         format!("Firmware compiles for {}.", d.board.id),
     ));
-    let Some(qemu) = toolchain::find("qemu-esp") else {
+    let Some(qemu) = toolchain::find(&d.board.emulator) else {
         out.checks.push(no_tool(
             "firmware_boot",
             "Firmware test run",
@@ -709,7 +728,11 @@ fn make_firmware(d: &Design, root: &Path, build: &Path) -> MakeyResult<FirmwareR
     let names: Vec<String> = d.parts.iter().map(|p| p.id.clone()).collect();
     let problems = judge_boot(&r.output, &names);
     out.checks.push(if problems.is_empty() {
-        Check::new("firmware_boot", Status::Pass, "Your program boots in Espressif's emulator, starts every part with made-up readings and keeps running.")
+        Check::new("firmware_boot", Status::Pass, if names.is_empty() {
+            "Your program boots in Espressif's emulator and keeps running."
+        } else {
+            "Your program boots in Espressif's emulator, starts every part with made-up readings and keeps running."
+        })
     } else {
         let mut details = problems;
         details.extend(
@@ -1140,8 +1163,15 @@ pub fn make(root: &Path, opts: Options) -> MakeyResult<Report> {
         "design",
         Status::Pass,
         format!(
-            "Every part has its own address or pins on {}, and the worst case draws {:.0} of {:.0} mA.",
-            d.board.id, d.power.total_ma, d.power.budget_ma
+            "{} on {}, and the worst case draws {:.0} of {:.0} mA.",
+            if d.parts.is_empty() {
+                "The design works"
+            } else {
+                "Every part has its own address or pins"
+            },
+            d.board.id,
+            d.power.total_ma,
+            d.power.budget_ma
         ),
     )];
     checks.extend(case_r.checks);

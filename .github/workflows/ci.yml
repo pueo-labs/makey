@@ -207,7 +207,12 @@ jobs:
         include:
           - name: examples
             tools: ""
-            run: scripts/check-examples.sh "$CARGO_TARGET_DIR/debug/makey"
+            run: |
+              mkdir "$RUNNER_TEMP/keep"
+              KEEP="$RUNNER_TEMP/keep" scripts/check-examples.sh "$CARGO_TARGET_DIR/debug/makey"
+              # Does the real SeeFi understand the Radio Ring?
+              cargo install --quiet --locked --root "$RUNNER_TEMP/seefi" --git https://github.com/pueo-labs/SeeFi --rev 0ab860f seefi-cli
+              RING_LOG="$RUNNER_TEMP/keep/radio-ring/build/firmware/emulator.log" scripts/check-ring.sh "$RUNNER_TEMP/seefi/bin/seefi"
           - name: drivers, ESP32-S3
             tools: pio qemu
             run: scripts/check-drivers.sh "$CARGO_TARGET_DIR/debug/makey" feather-esp32-s3

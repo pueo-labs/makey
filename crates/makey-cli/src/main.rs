@@ -53,8 +53,14 @@ enum Commands {
         #[arg(long, default_value = "")]
         idea: String,
         /// Part to include, as `part`, `id=part` or `id=part:count`. Repeat for more.
-        #[arg(long = "with", required = true)]
+        #[arg(long = "with")]
         with: Vec<String>,
+        /// Controller to use. `makey parts` lists them.
+        #[arg(long, default_value = "auto")]
+        board: String,
+        /// How many to make, for things that work as a group.
+        #[arg(long, default_value_t = 1)]
+        copies: u32,
     },
     /// Build everything from makey.build.json and check it with real tools.
     Make {
@@ -247,8 +253,14 @@ fn build_command(cli: &Cli) -> Option<makey_core::error::MakeyResult<ExitCode>> 
             }
             Some(Ok(ExitCode::SUCCESS))
         }
-        Commands::New { name, idea, with } => Some(
-            make::new_project(&cli.project_root, name, idea, with).map(|path| {
+        Commands::New {
+            name,
+            idea,
+            with,
+            board,
+            copies,
+        } => Some(
+            make::new_project(&cli.project_root, name, idea, with, board, *copies).map(|path| {
                 if cli.json {
                     print_json(&serde_json::json!({"created": path}));
                 } else {
@@ -346,22 +358,24 @@ fn print_plan(v: &serde_json::Value) {
             .join(" x ")
     );
     let n = v["cables"].as_array().map_or(0, Vec::len);
-    println!(
-        "  joined by {n} plug-in cable{}{}",
-        if n == 1 { "" } else { "s" },
-        if v["carrier_pcb"] == true {
-            "; needs soldering and a custom circuit board (or set carrier to none and solder wires)"
-        } else if v["parts"].to_string().contains("\"SIG\"") {
-            "; needs wires soldered to the controller"
-        } else if v["parts"]
-            .as_array()
-            .is_some_and(|ps| ps.iter().any(|p| p["do_first"].is_string()))
-        {
-            "; small solder jumpers needed, see above"
-        } else {
-            "; no soldering"
-        }
-    );
+    if v["parts"].as_array().is_some_and(|p| !p.is_empty()) {
+        println!(
+            "  joined by {n} plug-in cable{}{}",
+            if n == 1 { "" } else { "s" },
+            if v["carrier_pcb"] == true {
+                "; needs soldering and a custom circuit board (or set carrier to none and solder wires)"
+            } else if v["parts"].to_string().contains("\"SIG\"") {
+                "; needs wires soldered to the controller"
+            } else if v["parts"]
+                .as_array()
+                .is_some_and(|ps| ps.iter().any(|p| p["do_first"].is_string()))
+            {
+                "; small solder jumpers needed, see above"
+            } else {
+                "; no soldering"
+            }
+        );
+    }
     for n in v["notes"].as_array().into_iter().flatten() {
         println!("  note: {}", n.as_str().unwrap_or(""));
     }
