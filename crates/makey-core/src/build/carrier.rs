@@ -13,6 +13,7 @@ pub const ROUTE_PY: &str = include_str!("../../templates/route.py");
 const P: f64 = 2.54;
 const BOARD_Y: f64 = 2.0;
 const HOLE: f64 = 2.2;
+const SIGNAL_MM: f64 = 0.35;
 
 #[derive(Debug, Clone)]
 pub struct Pad {
@@ -67,6 +68,8 @@ pub struct Plan {
     pub tall: Vec<TallBox>,
     pub comps: Vec<Comp>,
     pub hole_mm: f64,
+    /// Width of 5 V, LED and ground tracks.
+    pub power_mm: f64,
     /// Sits on a Raspberry Pi's header instead of under the controller.
     pub on_top: bool,
 }
@@ -315,6 +318,7 @@ pub fn plan(d: &Design) -> Plan {
         tall: boxes,
         comps,
         hole_mm: HOLE,
+        power_mm: 0.9,
         on_top: false,
     }
 }
@@ -528,6 +532,9 @@ fn plan_on_top(d: &Design) -> Plan {
         tall: tall_boxes,
         comps,
         hole_mm: 2.7,
+        // Passes between two header pins. IPC-2221 gives 1.2 A for a 10 C rise
+        // in 35 um copper; the LED diode allows 1 A.
+        power_mm: 0.4,
         on_top: true,
     }
 }
@@ -575,7 +582,8 @@ pub fn kicad_files(d: &Design, plan: &Plan) -> Files {
     let mut files = vec![
         (format!("{name}.kicad_sch"), schematic(d, plan)),
         (format!("{name}.kicad_pcb"), board(d, plan)),
-        (format!("{name}.kicad_pro"), project(name)),
+        (format!("{name}.kicad_pro"), project(name, plan.power_mm)),
+        (format!("{name}.kicad_dru"), rules(plan.power_mm)),
         (
             "fp-lib-table".into(),
             "(fp_lib_table\n  (version 7)\n  (lib (name \"makey\")(type \"KiCad\")(uri \"${KIPRJMOD}/makey.pretty\")(options \"\")(descr \"\"))\n)\n".into(),
@@ -982,7 +990,22 @@ fn board(d: &Design, plan: &Plan) -> String {
     s
 }
 
-fn project(name: &str) -> String {
+/// The router thins a track that does not fit and says nothing. These rules make
+/// KiCad's check fail instead.
+fn rules(power_mm: f64) -> String {
+    let rule = |name: &str, when: &str, min: f64| {
+        format!(
+            "(rule {name}\n  (condition \"{when}\")\n  (constraint track_width (min {min:.2}mm)))\n"
+        )
+    };
+    format!(
+        "(version 1)\n{}{}",
+        rule("signal_width", "!A.hasNetclass('Power')", SIGNAL_MM - 0.01),
+        rule("power_width", "A.hasNetclass('Power')", power_mm - 0.01)
+    )
+}
+
+fn project(name: &str, power_mm: f64) -> String {
     let class = |n: &str, track: f64| {
         json!({"name": n, "clearance": 0.2, "track_width": track, "via_diameter": 0.8, "via_drill": 0.4,
                "microvia_diameter": 0.3, "microvia_drill": 0.1, "diff_pair_width": 0.2, "diff_pair_gap": 0.25})
@@ -994,7 +1017,7 @@ fn project(name: &str) -> String {
             "min_via_diameter": 0.6, "min_via_annular_width": 0.13}}},
         "meta": {"filename": format!("{name}.kicad_pro"), "version": 1},
         "net_settings": {
-            "classes": [class("Default", 0.35), class("Power", 0.9)],
+            "classes": [class("Default", SIGNAL_MM), class("Power", power_mm)],
             "meta": {"version": 3},
             "netclass_patterns": [
                 {"netclass": "Power", "pattern": "GND"},
