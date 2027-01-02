@@ -205,11 +205,13 @@ fn text_from_the_idea_cannot_escape_into_files() {
 #[test]
 fn names_that_mean_something_in_python_are_refused() {
     for id in ["lambda", "print", "datetime", "json", "number"] {
-        let d = device("pi-5", &[(id, "button")]);
-        let f = Folder::new();
-        let e = software::write_sources(&d, &f.0).unwrap_err().to_string();
+        let on = |board: &str| {
+            let file = json!({"name": "T", "idea": "", "board": board, "parts": [{"id": id, "part": "button"}]});
+            design::resolve(library(), &serde_json::from_value(file).unwrap())
+        };
+        let e = on("pi-5").unwrap_err().to_string();
         assert!(e.contains(id) && e.contains("Python"), "{e}");
-        assert!(!f.0.join("software").exists());
+        assert!(on("feather-esp32-s3").is_ok(), "{id} is fine in C++");
     }
 }
 

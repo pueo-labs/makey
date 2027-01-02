@@ -148,7 +148,7 @@ const OFFERED: &[&str] = &[
 /// Names a part cannot have in a Python program, besides those `design.rs`
 /// refuses: words of the language, and things `app.py` is likely to use, which
 /// a part of that name would replace.
-pub const RESERVED_IDS: &[&str] = &[
+const RESERVED_IDS: &[&str] = &[
     // The language.
     "and",
     "as",
