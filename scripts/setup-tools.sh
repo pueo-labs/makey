@@ -19,7 +19,10 @@ mkdir -p "$BIN" "$HOME_DIR/downloads"
 say() { printf '\n== %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-[ "$(uname -sm)" = "Linux x86_64" ] || die "this script supports Linux x86-64 only"
+case "$(uname -sm) $*" in
+  "Linux x86_64 "* | "Linux aarch64 pi") ;;
+  *) die "this script supports Linux x86-64 only, except for the pi part, which also runs on Arm" ;;
+esac
 
 # fetch URL SHA256 -> prints the local path, after checking the file
 fetch() {
