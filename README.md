@@ -19,7 +19,7 @@ Open `build/guide.html` when it finishes. The program it starts with only shows 
 | --- | --- |
 | `build/guide.html` | One offline page: shopping list, 3D view you can open and turn, wiring, print settings, assembly |
 | `build/case/base.stl`, `lid_print.stl` | The case, ready to slice. STEP files and the editable build123d script are beside them |
-| `firmware/src/app.cpp` | What your device does. This file is yours and is never overwritten |
+| `firmware/src/app.cpp`, or `software/app.py` on a Raspberry Pi | What your device does. This file is yours and is never overwritten |
 | `build/carrier/` | A KiCad board and a zip for a board maker, only when a part needs wires |
 | `build/report.json` | Every check, with what was not checked |
 
@@ -30,7 +30,7 @@ Open `build/guide.html` when it finishes. The program it starts with only shows 
 | Addresses, pins and power do not clash | Makey, using pin data from the makers' board files |
 | The case opens, parts go in, screws bite, openings are clear | Makey, measuring the exported STL |
 | The case prints without supports | PrusaSlicer |
-| The firmware compiles and runs | PlatformIO, then Espressif's ESP32 emulator, with made-up sensor readings |
+| The firmware compiles and runs | PlatformIO, then Espressif's ESP32 emulator, with made-up sensor readings. Raspberry Pi programs are checked and run on your computer the same way |
 | The board is connected, routable and makeable | KiCad's electrical and design-rule checks, routed by Freerouting |
 
 A check that did not run is reported as skipped, never as passed. No check replaces building it: **nobody has built one of these designs yet**. The guide has you test the electronics on the table before closing the case.
@@ -60,7 +60,7 @@ Agents can look at pictures of the case, the circuit board and the emulated scre
 
 ## What it can build today
 
-USB-powered devices using two ESP32 Feather boards and 17 parts, or rings of small wireless nodes on the XIAO ESP32-C6. The parts: screens, a knob, buttons, light, UV, distance, gesture, motion, tilt, temperature, humidity and CO2 sensors, a clock, haptics, a buzzer, LEDs and a presence sensor. Run `makey parts` for the list. [Adding a part](docs/build-flow.md#adding-a-part) takes the maker's board file and a short entry.
+USB-powered devices using two ESP32 Feather boards and 17 parts, or rings of small wireless nodes on the XIAO ESP32-C6, or a [Raspberry Pi 5 or Zero 2 W](docs/raspberry-pi.md) with a board of your own on its header. The parts: screens, a knob, buttons, light, UV, distance, gesture, motion, tilt, temperature, humidity and CO2 sensors, a clock, haptics, a buzzer, LEDs and a presence sensor. Run `makey parts` for the list. [Adding a part](docs/build-flow.md#adding-a-part) takes the maker's board file and a short entry.
 
 It does not do mains power, batteries, motors that move things, or safety-critical devices.
 
@@ -70,7 +70,7 @@ Makey can check hand-written KiCad projects, compare a part with measurements fr
 
 ## More
 
-- [Examples](examples/README.md): four ideas with their programs
+- [Examples](examples/README.md): five ideas with their programs
 - [How a build works](docs/build-flow.md)
 - [Roadmap](ROADMAP.md)
 - [Architecture](docs/architecture.md), [security](docs/security.md) and [decisions](docs/adr)

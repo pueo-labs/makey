@@ -15,12 +15,7 @@ Waves 0 to 8 need no money and no hardware. Wave 9 needs a printer and parts, so
 | **6. Try real ideas** | Several different devices built from a sentence each | Three [examples](examples/README.md) pass every check: an air monitor, a lamp with its own circuit board and a stand-up reminder. An agent that had only the skill wrote the last one from one sentence |
 
 | **7. Small wireless nodes** | The XIAO ESP32-C6 (about $4.35 each in threes), cases for boards without screw holes, and `copies`: one program, many numbered boards | The [Radio Ring](examples/radio-ring/firmware/src/ring.h) runs in the emulator, and the real [SeeFi](https://github.com/pueo-labs/SeeFi) finds a make-believe person in its output |
-
-## Next: wave 8, Raspberry Pi
-
-- Cases for a Raspberry Pi 5 and a Zero 2 W.
-- Boards that sit on the 40-pin header, and plug-in parts on the same header.
-- A Python program with the same `app_setup`, `app_loop` and test story.
+| **8. Raspberry Pi** | Cases for the Pi 5 and Zero 2 W, boards that sit on the 40-pin header, Python programs for all 17 parts, and an installer | [Is It Up](examples/is-it-up/software/app.py) passes every check. Real drivers run against imitation chips, and the installer runs in an Arm copy of Raspberry Pi's system |
 
 ## Wave 9: make real ones
 

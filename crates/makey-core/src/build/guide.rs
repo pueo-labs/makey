@@ -39,13 +39,19 @@ pub fn cables(l: &Layout) -> Result<Vec<Cable>, String> {
             }
         }
         let Some((need, i, j)) = best else { break };
-        let length = [50, 100, 200]
-            .into_iter()
+        let sizes = match l.first_cable.filter(|_| out.is_empty()) {
+            Some(only) => vec![only],
+            None => vec![50, 100, 200],
+        };
+        let length = sizes
+            .iter()
+            .copied()
             .find(|c| f64::from(*c) >= need)
             .ok_or_else(|| {
                 format!(
-                    "the cable from {here} to {} needs {need:.0} mm; the longest is 200 mm",
-                    free[j].0
+                    "the cable from {here} to {} needs {need:.0} mm; the longest is {} mm",
+                    free[j].0,
+                    sizes[sizes.len() - 1]
                 )
             })?;
         let to = free[j].0.clone();
@@ -102,18 +108,32 @@ pub fn shopping(d: &Design, l: &Layout, cables: &[Cable]) -> Shopping {
             );
         }
     }
+    let pi = d.board.is_pi();
+    let mut extra = |key: &str, n: u32| {
+        if let Some(p) = lib.extras.get(key) {
+            add(p, n);
+        }
+    };
     for key in d
         .parts
         .iter()
         .flat_map(|p| &p.part.also)
         .chain(&d.board.also)
     {
-        if let Some(p) = lib.extras.get(key) {
-            add(p, copies);
-        }
+        extra(key, copies);
+    }
+    if pi && d.carrier {
+        let gap = d.board.hat_gap_mm;
+        extra(&format!("header-{gap:.0}"), copies);
+        // Sold in pairs.
+        extra(&format!("standoff-{gap:.0}"), 2 * copies);
     }
     for c in cables {
-        if let Some(p) = lib.extras.get(&format!("cable-{}", c.length_mm)) {
+        if let Some(p) = lib
+            .extras
+            .get(&format!("cable-{}", c.length_mm))
+            .or_else(|| lib.extras.get("cable-pi"))
+        {
             add(p, copies);
         }
     }
@@ -148,19 +168,39 @@ pub fn shopping(d: &Design, l: &Layout, cables: &[Cable]) -> Shopping {
     if !l.fences.is_empty() {
         plain(1, "2 cm of double-sided foam tape, about 1 mm thick");
     }
-    plain(1, "USB-C data cable and a 5 V USB supply");
+    if pi {
+        plain(1, "the power supply made for this Raspberry Pi");
+        plain(1, "microSD card, 16 GB or more");
+    } else {
+        plain(1, "USB-C data cable and a 5 V USB supply");
+    }
+    if pi && d.carrier {
+        plain(
+            1,
+            "breadboard and female-to-male jumper wires, to test before ordering a board",
+        );
+        plain(
+            4,
+            "M2.5 x 6 mm machine screw, for the top of the stand-offs",
+        );
+    }
     if d.carrier {
         plain(
             1,
             "carrier PCB, made from build/carrier/carrier-gerbers.zip",
         );
         for c in &carrier::plan(d).comps {
+            if pi && c.reference == "U1" {
+                continue;
+            }
             plain(1, &format!("{} {}", c.part_name(), c.reference_note()));
         }
-        plain(
-            1,
-            "male headers for the controller (usually supplied with it)",
-        );
+        if !pi {
+            plain(
+                1,
+                "male headers for the controller (usually supplied with it)",
+            );
+        }
     }
     if d.parts.iter().any(|p| p.part.wired.is_some()) {
         plain(1, "hook-up wire, 24 to 26 AWG, and solder");
@@ -284,8 +324,62 @@ pub struct GuideInput<'a> {
     pub print_summary: Option<&'a str>,
 }
 
+/// Step 3 for an ESP32: load the firmware over USB.
+fn load_esp(b: &mut String, d: &Design) {
+    b.push_str("<p>Plug in USB, then load the firmware and watch it start:</p><pre>~/.local/share/makey/bin/pio run -d firmware -e board -t upload\n~/.local/share/makey/bin/pio device monitor -d firmware -e board</pre>");
+    match d.board.mcu.as_str() {
+        "ESP32-S3" => b.push_str("<p>The first time, this board has to be told to listen: hold BOOT, press and release RESET, then let go of BOOT. After that first upload, press RESET once.</p>"),
+        "ESP32-C6" => b.push_str("<p>If the upload cannot connect, unplug the board, hold its B button while plugging it in again, and retry. Press its R button afterwards.</p>"),
+        _ => {}
+    }
+    b.push_str(if d.parts.is_empty() {
+        "<p>It should print <code>MAKEY READY</code>.</p>"
+    } else {
+        "<p>Each part should print <code>ok</code>. <code>MISSING</code> means a cable, address or power problem on that part. Unplug, fix it, and it is found again within seconds.</p>"
+    });
+    b.push_str("<p>If you missed those lines, type <code>status</code> and press Enter.</p>");
+    if d.parts.iter().any(|p| p.part.driver == "ds3231") {
+        b.push_str("<p>Set the clock the same way, with your own date and time: <code>time 2027-01-31 18:30:00</code>.</p>");
+    }
+    if d.copies > 1 {
+        let _ = write!(
+            b,
+            "<p>Load the same program onto every board. Then give each its number: in the monitor, type <code>unit 0</code> and press Enter, <code>unit 1</code> on the next, up to <code>unit {}</code>. Write the number on the case.</p>",
+            d.copies - 1
+        );
+    }
+}
+
+/// Step 3 for a Raspberry Pi: copy the program over and install it.
+fn load_pi(b: &mut String, d: &Design) {
+    b.push_str("<p>Write 64-bit Raspberry Pi OS (Trixie) to the memory card with Raspberry Pi Imager. In its settings choose a user name and password, your Wi-Fi, and turn on SSH.");
+    if d.board.id == "pi-zero-2w" {
+        b.push_str(" This Pi only knows 2.4 GHz Wi-Fi, so choose a network that has it.");
+    }
+    b.push_str(" Put the card in and connect the power supply.</p>");
+    b.push_str("<p>Then, on your computer, in this project's folder. Use your own user name, and the Pi's name if you changed it:</p><pre>scp -r software pi@raspberrypi.local:\nssh pi@raspberrypi.local\nbash software/install.sh</pre>");
+    let _ = write!(
+        b,
+        "<p>The installer turns on the pins, adds the libraries and starts the program with the Pi. If it asks for a restart, do that. See what the program says with:</p><pre>journalctl --user-unit makey-{} -f</pre>",
+        esc(&d.slug)
+    );
+    b.push_str(if d.parts.is_empty() {
+        "<p>It should print <code>MAKEY READY</code>.</p>"
+    } else {
+        "<p>Each part should print <code>ok</code>. <code>MISSING</code> means a cable, address or power problem on that part. Shut the Pi down with <code>sudo poweroff</code> and unplug it before you change a wire.</p>"
+    });
+    if d.copies > 1 {
+        let _ = write!(
+            b,
+            "<p>Load the same program onto every Pi. Then give each its number: <code>bash software/install.sh --unit 0</code>, then 1 on the next, up to {}. Write the number on the case.</p>",
+            d.copies - 1
+        );
+    }
+}
+
 pub fn html(g: &GuideInput) -> String {
     let d = g.design;
+    let pi = d.board.is_pi();
     let mut b = String::new();
     let _ = write!(
         b,
@@ -381,17 +475,34 @@ pub fn html(g: &GuideInput) -> String {
             "<p>Join the parts with STEMMA QT cables. Either socket on a part works.</p><div class=\"scroll\">{}</div>",
             cable_svg(g.cables)
         );
+        if pi {
+            b.push_str("<p>The cable with four loose sockets pushes onto the 40-pin header. Pin 1 is the corner pin nearest the memory card, and the odd pins are the inner row. With the power off:</p><div class=\"scroll\"><table><tr><th>Wire</th><th>Header pin</th></tr><tr><td>red, 3.3 V</td><td>1</td></tr><tr><td>blue, SDA</td><td>3</td></tr><tr><td>yellow, SCL</td><td>5</td></tr><tr><td>black, ground</td><td>6</td></tr></table></div><p>Check red twice. On pin 2 it would put 5 V into 3.3 V parts.</p>");
+        }
+        if pi && d.carrier {
+            b.push_str("<p>Once your own board is on the Pi, the same cable goes on the connector marked <code>cable parts</code> instead: red to 3V, black to GND, blue to SDA, yellow to SCL.</p>");
+        }
     }
     let wired: Vec<_> = d.parts.iter().filter(|p| !p.wires.is_empty()).collect();
     if !wired.is_empty() {
-        b.push_str(if d.carrier {
+        if d.carrier {
+            b.push_str("<p><strong>Before paying for a board:</strong> join the parts on a breadboard and run the program. ");
+            if pi {
+                b.push_str("With the power off, run jumper wires from the header pin numbers in the table below. Count from pin 1, the corner pin nearest the memory card; the odd pins are the inner row. Check the 5V wires twice: 5 V on any other pin can destroy the Pi. ");
+            }
+            if wired.iter().any(|p| p.part.driver == "neopixel") {
+                b.push_str("The LEDs need two small parts from the list here too: the diode in their 5V wire, with its band towards the LEDs, and the 330 ohm resistor in their SIG wire. ");
+            }
+            b.push_str("Ask someone who makes boards to look at <code>build/carrier/schematic.pdf</code> if you can, and order the smallest quantity.</p>");
+        }
+        b.push_str(if d.carrier && pi {
+            "<p>Solder the board: the header goes underneath, everything else on top, lowest parts first. Trim the wire ends underneath short, so that they cannot touch the Pi or its cooler. Hold it on the Raspberry Pi with the four stand-offs. Wire these parts to the labelled connectors:</p>"
+        } else if d.carrier {
             "<p>Solder the carrier board first, lowest parts first, then plug in the controller with its USB socket over the word USB. Wire these parts to the labelled connectors:</p>"
+        } else if pi {
+            "<p>Join these wires to the 40-pin header. Count from pin 1, the corner pin nearest the memory card; the odd pins are the inner row:</p>"
         } else {
             "<p>Solder these wires to the controller:</p>"
         });
-        if d.carrier {
-            b.push_str("<p><strong>Before paying for a board:</strong> join the parts on a breadboard and run the firmware. Ask someone who makes boards to look at <code>build/carrier/schematic.pdf</code> if you can, and order the smallest quantity.</p>");
-        }
         if let Some(png) = g.carrier_picture {
             let _ = write!(
                 b,
@@ -402,13 +513,26 @@ pub fn html(g: &GuideInput) -> String {
         b.push_str(
             "<div class=\"scroll\"><table><tr><th>Part</th><th>Wire</th><th>Goes to</th></tr>",
         );
-        for (k, p) in wired.iter().enumerate() {
+        for p in &wired {
             for pin in p.part.wired.iter().flat_map(|w| &w.pins) {
                 let w = &p.wires[pin];
-                let to = if d.carrier && pin != "SIG" {
-                    format!("connector J{}, {pin}", k + 1)
+                let to = if d.carrier && pi {
+                    format!(
+                        "connector {}, {pin} (header pin {}, {})",
+                        carrier::board_label(&p.id),
+                        w.pin,
+                        w.net
+                    )
+                } else if d.carrier && pin != "SIG" {
+                    format!("connector {}, {pin}", carrier::board_label(&p.id))
                 } else if d.carrier {
-                    format!("connector J{}, {pin} (controller pin {})", k + 1, w.net)
+                    format!(
+                        "connector {}, {pin} (controller pin {})",
+                        carrier::board_label(&p.id),
+                        w.net
+                    )
+                } else if pi {
+                    format!("header pin {} ({})", w.pin, w.net)
                 } else {
                     format!("controller pin {}", w.net)
                 };
@@ -421,6 +545,16 @@ pub fn html(g: &GuideInput) -> String {
             }
         }
         b.push_str("</table></div>");
+        let mut pins: Vec<u32> = wired
+            .iter()
+            .flat_map(|p| p.wires.values().map(|w| w.pin))
+            .collect();
+        let all = pins.len();
+        pins.sort_unstable();
+        pins.dedup();
+        if pi && pins.len() < all {
+            b.push_str("<p>Where two wires go to the same header pin, join them first and run one wire to the pin.</p>");
+        }
         if wired
             .iter()
             .any(|p| matches!(p.part.driver.as_str(), "button" | "buzzer"))
@@ -437,31 +571,14 @@ pub fn html(g: &GuideInput) -> String {
     if d.parts.iter().any(|p| p.part.driver == "ds3231") {
         b.push_str("<p>Put the coin cell in the clock, flat side up. Without it the clock forgets the time whenever the power goes.</p>");
     }
-    b.push_str("<p>Plug in USB, then load the firmware and watch it start:</p><pre>~/.local/share/makey/bin/pio run -d firmware -e board -t upload\n~/.local/share/makey/bin/pio device monitor -d firmware -e board</pre>");
-    match d.board.mcu.as_str() {
-        "ESP32-S3" => b.push_str("<p>The first time, this board has to be told to listen: hold BOOT, press and release RESET, then let go of BOOT. After that first upload, press RESET once.</p>"),
-        "ESP32-C6" => b.push_str("<p>If the upload cannot connect, unplug the board, hold its B button while plugging it in again, and retry. Press its R button afterwards.</p>"),
-        _ => {}
-    }
-    b.push_str(if d.parts.is_empty() {
-        "<p>It should print <code>MAKEY READY</code>.</p>"
+    if pi {
+        load_pi(&mut b, d);
     } else {
-        "<p>Each part should print <code>ok</code>. <code>MISSING</code> means a cable, address or power problem on that part. Unplug, fix it, and it is found again within seconds.</p>"
-    });
-    b.push_str("<p>If you missed those lines, type <code>status</code> and press Enter.</p>");
-    if d.parts.iter().any(|p| p.part.driver == "ds3231") {
-        b.push_str("<p>Set the clock the same way, with your own date and time: <code>time 2027-01-31 18:30:00</code>.</p>");
-    }
-    if d.copies > 1 {
-        let _ = write!(
-            b,
-            "<p>Load the same program onto every board. Then give each its number: in the monitor, type <code>unit 0</code> and press Enter, <code>unit 1</code> on the next, up to <code>unit {}</code>. Write the number on the case.</p>",
-            d.copies - 1
-        );
+        load_esp(&mut b, d);
     }
     if !g.screens.is_empty() {
         b.push_str(
-            "<p>The screen in the emulator, with made-up readings:</p><div class=\"screens\">",
+            "<p>The screen in the test run, with made-up readings:</p><div class=\"screens\">",
         );
         for (name, png) in g.screens {
             let _ = write!(
@@ -491,7 +608,29 @@ pub fn html(g: &GuideInput) -> String {
         .into_iter()
         .filter(|o| g.layout.fences.is_empty() || *o != "controller")
         .collect();
-    if !screwed.is_empty() {
+    if pi {
+        b.push_str("<li>Shut the Pi down with <code>sudo poweroff</code> and unplug it. Leave the memory card in: you cannot reach it once the case is closed.</li>");
+        if d.board.also.iter().any(|a| a == "cooler") {
+            b.push_str("<li>Fit the cooler to the Pi if you have not yet.</li>");
+        }
+        b.push_str(if d.carrier {
+            "<li>Lower the Pi onto its four posts, sockets towards their openings. Screw a stand-off through each corner hole into the post below. Press your board straight down onto the 40 pins, count that none sticks out beside it, and fix it to the stand-offs with the M2.5 screws.</li>"
+        } else {
+            "<li>Lower the Pi onto its four posts, sockets towards their openings, and screw it down. Tighten gently; the screws cut their own thread.</li>"
+        });
+        let rest: Vec<&str> = screwed
+            .iter()
+            .copied()
+            .filter(|o| !matches!(*o, "controller" | "carrier"))
+            .collect();
+        if !rest.is_empty() {
+            let _ = write!(
+                b,
+                "<li>Screw {} to the other posts.</li>",
+                esc(&and_list(&rest))
+            );
+        }
+    } else if !screwed.is_empty() {
         let _ = write!(
             b,
             "<li>Unplug USB. Screw {} to the posts in the base, with the USB socket facing its opening. Tighten gently; the screws cut their own thread.{}</li>",
@@ -515,9 +654,9 @@ pub fn html(g: &GuideInput) -> String {
         b.push_str("<li>Feed the wires of the outside parts through the side opening and tie a knot or cable tie inside as strain relief.</li>");
     }
     b.push_str(if g.cables.is_empty() {
-        "<li>Plug in USB and check that it still starts.</li><li>Close the lid and fit the four corner screws.</li></ol>"
+        "<li>Connect the power and check that it still starts.</li><li>Close the lid and fit the four corner screws.</li></ol>"
     } else {
-        "<li>Reconnect the cables with the lid beside the base, plug in USB and check that everything still says <code>ok</code>.</li><li>Close the lid without pinching a cable and fit the four corner screws.</li></ol>"
+        "<li>Reconnect the cables with the lid beside the base, connect the power and check that everything still says <code>ok</code>.</li><li>Close the lid without pinching a cable and fit the four corner screws.</li></ol>"
     });
 
     if !d.how_to_use.is_empty() {
@@ -527,7 +666,16 @@ pub fn html(g: &GuideInput) -> String {
         }
         b.push_str("</ul>");
     }
-    b.push_str("<h2>5. Make it yours</h2><p>What it does lives in <code>firmware/src/app.cpp</code>. Change that file, or ask an agent to, then run <code>makey make</code> again. It never overwrites that file.</p>");
+    let _ = write!(
+        b,
+        "<h2>5. Make it yours</h2><p>What it does lives in <code>{}</code>. Change that file, or ask an agent to, then run <code>makey make</code> again. It never overwrites that file.{}</p>",
+        super::make::your_code(d),
+        if pi {
+            " Then copy the folder to the Pi and run the installer again, as in step 3."
+        } else {
+            ""
+        }
+    );
     format!(
         "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{}</title><style>{}</style></head><body><main>{b}</main>{}</body></html>\n",
         esc(&d.name),

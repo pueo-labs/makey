@@ -9,6 +9,7 @@ pub const TOOLS: &[(&str, &str)] = &[
     ("cad-python", "case CAD (Python with build123d)"),
     ("pio", "firmware compiler (PlatformIO)"),
     ("qemu-esp", "ESP32 emulator for the boot test"),
+    ("pi-python", "test run for Raspberry Pi programs"),
     ("prusa-slicer", "slicer for print time and printability"),
     ("kicad-cli", "circuit board checks and fabrication files"),
     ("kicad-python", "KiCad's Python for board routing exchange"),
@@ -37,8 +38,11 @@ pub fn find(name: &str) -> Option<PathBuf> {
     if let Some(p) = tools_dir().and_then(|d| exe(&d)) {
         return Some(p);
     }
-    // These two names only exist as Makey shims.
-    if matches!(name, "cad-python" | "kicad-python" | "qemu-esp") {
+    // These names only exist as Makey shims.
+    if matches!(
+        name,
+        "cad-python" | "kicad-python" | "qemu-esp" | "pi-python"
+    ) {
         return None;
     }
     std::env::split_paths(&std::env::var_os("PATH")?).find_map(|d| exe(&d))
@@ -70,9 +74,31 @@ pub fn run(
     limit: Duration,
     until: Option<&dyn Fn(&str) -> bool>,
 ) -> Run {
-    let child = Command::new(tool)
+    run_command(Command::new(tool).args(args).current_dir(dir), limit, until)
+}
+
+/// Like `run`, for a program a person wrote. It gets none of this computer's
+/// environment variables, which often hold keys, and `dir` as its home.
+pub fn run_clean(tool: &Path, args: &[&str], dir: &Path, limit: Duration) -> Run {
+    let mut command = Command::new(tool);
+    command
         .args(args)
         .current_dir(dir)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("LANG", "C.UTF-8")
+        .env("HOME", dir)
+        .env("TMPDIR", dir);
+    run_command(&mut command, limit, None)
+}
+
+fn run_command(
+    command: &mut Command,
+    limit: Duration,
+    until: Option<&dyn Fn(&str) -> bool>,
+) -> Run {
+    let tool = PathBuf::from(command.get_program());
+    let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

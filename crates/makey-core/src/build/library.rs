@@ -82,6 +82,20 @@ pub struct Usb {
     pub side: String,
 }
 
+/// A socket on the board's edge that a cable reaches through the case wall.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Port {
+    pub name: String,
+    /// "left", "right" or "bottom", seen from above.
+    pub side: String,
+    /// Centre, measured along that edge.
+    pub at: f64,
+    /// Centre height above the top of the board.
+    pub up: f64,
+    /// Width and height of the opening.
+    pub cut: [f64; 2],
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Source {
     pub repo: String,
@@ -125,8 +139,18 @@ pub struct Part {
     pub pins: Vec<HeaderPin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usb: Option<Usb>,
-    /// Extra products this needs, by their name in `extras`.
+    /// Used instead of `usb` by boards with sockets on several sides.
+    pub ports: Vec<Port>,
+    /// "pi" runs a Python program on Linux. Empty means an ESP32.
+    pub family: String,
+    /// What the recommended power supply gives, if it is not a plain USB port.
+    pub supply_ma: f64,
+    /// Extra products this board needs, by their name in `extras`.
     pub also: Vec<String>,
+    /// Space between this board and one that sits on its header.
+    pub hat_gap_mm: f64,
+    /// What parts may take from the board's 3.3 V pins.
+    pub rail_ma: f64,
     pub pio_board: String,
     pub qemu_machine: String,
     /// The emulator program: "qemu-esp" or "qemu-esp-riscv".
@@ -146,6 +170,12 @@ pub struct Part {
 pub fn library() -> &'static Library {
     static LIB: OnceLock<Library> = OnceLock::new();
     LIB.get_or_init(|| serde_json::from_str(PARTS_JSON).expect("embedded parts.json is valid"))
+}
+
+impl Part {
+    pub fn is_pi(&self) -> bool {
+        self.family == "pi"
+    }
 }
 
 impl Library {

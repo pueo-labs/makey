@@ -1,7 +1,8 @@
 //! The idea-to-build tools offered over MCP.
-use super::design::BuildFile;
+use super::design::{self, BuildFile};
+use super::library::{self, library};
 use super::render::base64;
-use super::{library, make};
+use super::{make, software};
 use crate::error::{MakeyError, MakeyResult};
 use crate::sandbox::ProjectSandbox;
 use serde_json::{Value, json};
@@ -70,23 +71,31 @@ fn design(sandbox: &ProjectSandbox, args: &Value) -> MakeyResult<Value> {
 }
 
 fn code(sandbox: &ProjectSandbox, args: &Value) -> MakeyResult<Value> {
-    let path = sandbox.resolve(Path::new("firmware/src/app.cpp"))?;
-    let header =
-        std::fs::read_to_string(sandbox.root().join("firmware/src/parts.h")).unwrap_or_default();
-    let Some(new) = args["app_cpp"].as_str() else {
-        let app = std::fs::read_to_string(&path)
-            .map_err(|_| bad("there is no app.cpp yet; run makey_make first"))?;
-        return Ok(text(&json!({"app_cpp": app, "parts_h": header}), false));
+    let d = design::resolve(library(), &make::load(sandbox.root())?)?;
+    let name = make::your_code(&d);
+    let path = sandbox.resolve(Path::new(name))?;
+    let none = || bad("there is no program yet; run makey_make first");
+    let Some(new) = args["program"].as_str() else {
+        let program = std::fs::read_to_string(&path).map_err(|_| none())?;
+        let parts = if d.board.is_pi() {
+            software::part_docs(&d)
+        } else {
+            std::fs::read_to_string(sandbox.root().join("firmware/src/parts.h")).unwrap_or_default()
+        };
+        return Ok(text(
+            &json!({"file": name, "program": program, "parts": parts}),
+            false,
+        ));
     };
     if new.len() > MAX_CODE_BYTES {
-        return Err(bad("app_cpp is over 256 KiB"));
+        return Err(bad("the program is over 256 KiB"));
     }
     if !path.is_file() {
-        return Err(bad("there is no app.cpp yet; run makey_make first"));
+        return Err(none());
     }
     make::write(&path, new.as_bytes())?;
     Ok(text(
-        &json!({"saved": "firmware/src/app.cpp", "next": "run makey_make to compile it and run it in the emulator"}),
+        &json!({"saved": name, "next": "run makey_make to check it and run it with made-up readings"}),
         false,
     ))
 }
@@ -138,7 +147,7 @@ pub fn definitions() -> Vec<Value> {
         "properties": {
             "name": {"type": "string"},
             "idea": {"type": "string", "description": "What it should do, in the person's own words."},
-            "board": {"type": "string", "description": "\"auto\" (best) or a board id from makey_parts."},
+            "board": {"type": "string", "description": "\"auto\" (the best ESP32) or a board id from makey_parts. A Raspberry Pi has to be asked for: pi-5 or pi-zero-2w."},
             "copies": {"type": "integer", "minimum": 1, "maximum": 50, "description": "How many to make. Each knows its number: `unit` in the program."},
             "parts": {"type": "array", "maxItems": 12, "description": "May be empty only when wireless is true.", "items": {
                 "type": "object", "required": ["id", "part"], "additionalProperties": false,
@@ -172,14 +181,14 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": "makey_make",
             "title": "Build and check",
-            "description": "Generate the case, firmware, carrier board and guide from makey.build.json, and check them with real CAD, compiler, emulator, slicer and KiCad. Replaces the build folder; never changes app.cpp. Takes one to several minutes. Nothing is bought, printed or sent.",
+            "description": "Generate the case, program, carrier board and guide from makey.build.json, and check them with real CAD, compiler, emulator, slicer and KiCad. Replaces the build folder; never changes your program. Takes one to several minutes. Nothing is bought, printed or sent.",
             "inputSchema": {"type": "object", "properties": {"only": {"type": "array", "items": {"type": "string", "enum": ["case", "firmware", "carrier"]}, "description": "Limit to these while iterating. Finish with a full run."}}, "additionalProperties": false}
         }),
         json!({
             "name": "makey_code",
             "title": "Read or write the program",
-            "description": "Without app_cpp, returns firmware/src/app.cpp and the part definitions it can use. With app_cpp, replaces that file; run makey_make afterwards.",
-            "inputSchema": {"type": "object", "properties": {"app_cpp": {"type": "string"}}, "additionalProperties": false}
+            "description": "Without program, returns the program and what each part offers. With program, replaces it; run makey_make afterwards. It is C++ on ESP32 boards and Python on a Raspberry Pi.",
+            "inputSchema": {"type": "object", "properties": {"program": {"type": "string"}}, "additionalProperties": false}
         }),
         json!({
             "name": "makey_view",

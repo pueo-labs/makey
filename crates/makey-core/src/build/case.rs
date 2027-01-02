@@ -21,11 +21,18 @@ const Y_MARGIN: f64 = CORNER + 0.6;
 /// A STEMMA QT plug and its first bend need this much room past the board edge.
 const PLUG_ROOM: f64 = 9.0;
 const CABLE_GAP: f64 = 4.0;
+/// Least plastic left between two openings in a wall.
+const RIB: f64 = 2.0;
+/// Between a Raspberry Pi and parts beside its header.
+const HEADER_ROOM: f64 = 4.0;
 const PANEL_BUTTON: [f64; 2] = [20.0, 20.0];
 const PANEL_BUTTON_DEPTH: f64 = 20.0;
 /// USB-C plug overmold limit is 12.35 x 6.5 mm (USB Type-C specification).
 pub const USB_PLUG: [f64; 2] = [12.4, 6.6];
 const USB_CUT: [f64; 2] = [13.4, 7.6];
+/// Pilot and post for the M2.5 stand-offs that hold a board above a Raspberry Pi.
+const STANDOFF_PILOT: f64 = 2.1;
+const STANDOFF_POST: f64 = 5.4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -52,6 +59,21 @@ pub struct Mount {
     /// Height of the PCB face that rests on the post.
     pub seat_z: f64,
     pub screw: bool,
+    /// Hole for the thread, and the post around it.
+    pub pilot: f64,
+    pub post: f64,
+}
+
+/// An opening in a side wall that a plug passes through.
+#[derive(Debug, Clone, Serialize)]
+pub struct PortCut {
+    pub name: String,
+    pub side: String,
+    /// Centre along the wall, and its height.
+    pub at: [f64; 2],
+    pub cut: [f64; 2],
+    /// What has to get through.
+    pub plug: [f64; 2],
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -79,7 +101,7 @@ pub struct Layout {
     pub envelopes: Vec<Envelope>,
     pub mounts: Vec<Mount>,
     pub lid_holes: Vec<LidHole>,
-    pub usb: [f64; 2],
+    pub ports: Vec<PortCut>,
     /// Low walls around a board that has no screw holes.
     pub fences: Vec<[f64; 6]>,
     pub cable_exits: Vec<[f64; 6]>,
@@ -87,6 +109,23 @@ pub struct Layout {
     /// STEMMA QT socket positions: (owner, home, x, y, z).
     pub sockets: Vec<(String, Home, [f64; 3])>,
     pub screws: usize,
+    /// The one cable length that joins to this controller, if there is only one.
+    pub first_cable: Option<u32>,
+}
+
+impl Layout {
+    /// The hole in the wall for a port.
+    fn port_box(&self, p: &PortCut) -> [f64; 6] {
+        let [half, tall] = p.cut.map(|v| v / 2.0);
+        let (z0, z1) = (p.at[1] - tall, p.at[1] + tall);
+        let (a, b) = (p.at[0] - half, p.at[0] + half);
+        let w = self.outer[0];
+        match p.side.as_str() {
+            "left" => [-0.5, a, z0, self.wall + 0.5, b, z1],
+            "right" => [w - self.wall - 0.5, a, z0, w + 0.5, b, z1],
+            _ => [a, -0.5, z0, b, self.wall + 0.5, z1],
+        }
+    }
 }
 
 struct Item<'a> {
@@ -201,9 +240,17 @@ pub fn layout(d: &Design) -> MakeyResult<Layout> {
         id: "controller".into(),
         part: None,
         size: plan.as_ref().map_or(board_size, |c| c.size),
-        margin: [1.5, 3.0, 0.0, 0.0],
+        margin: match d.board.is_pi() {
+            // Sockets reach 3 mm past the right edge, the memory card 2.6 mm
+            // past the left one.
+            true => [3.0, 3.5, 0.0, 0.0],
+            false => [1.5, 3.0, 0.0, 0.0],
+        },
         at: [0.0; 2],
     }];
+    if d.board.is_pi() {
+        base[0].size[0] = board_size[0];
+    }
     let mut lid = Vec::new();
     for p in &d.parts {
         match (p.part.mount.as_str(), item(p)) {
@@ -237,6 +284,30 @@ pub fn layout(d: &Design) -> MakeyResult<Layout> {
         let aspect = (w / h).max(h / w);
         w * h * (1.0 + 0.3 * (aspect - 1.7).max(0.0))
     };
+    // A board with sockets on its right edge needs the wall right beside it, so
+    // everything else goes above it instead of to its right.
+    let pi = d.board.is_pi();
+    let column = base[0].full();
+    if pi {
+        widths.retain(|w| *w <= column[0]);
+        heights.truncate(1);
+    }
+    let pack_base = |base: &mut [Item], limit: f64| -> [f64; 2] {
+        if !pi {
+            return pack_base(base, limit);
+        }
+        let (first, rest) = base.split_at_mut(1);
+        first[0].at = [first[0].margin[0], first[0].margin[2]];
+        if rest.is_empty() {
+            return column;
+        }
+        let size = pack_lid(rest, column[0]);
+        for i in rest {
+            i.at[0] += (column[0] - size[0]) / 2.0;
+            i.at[1] += column[1] + HEADER_ROOM;
+        }
+        [column[0], column[1] + HEADER_ROOM + size[1]]
+    };
     let mut best = (f64::MAX, 0.0, 0.0);
     for &wl in &widths {
         let l = pack_lid(&mut lid, wl);
@@ -263,7 +334,8 @@ pub fn layout(d: &Design) -> MakeyResult<Layout> {
     }
     for i in &mut base {
         i.at[0] += t;
-        i.at[1] += t + Y_MARGIN + (ih - b[1]) / 2.0;
+        // Sockets on the lower edge must stay near the wall.
+        i.at[1] += t + Y_MARGIN + if pi { 0.0 } else { (ih - b[1]) / 2.0 };
     }
     let (w, depth) = (iw + 2.0 * t, ih + 2.0 * (t + Y_MARGIN));
 
@@ -274,19 +346,22 @@ pub fn layout(d: &Design) -> MakeyResult<Layout> {
         envelopes: vec![],
         mounts: vec![],
         lid_holes: vec![],
-        usb: [0.0; 2],
+        ports: vec![],
         fences: vec![],
         cable_exits: vec![],
         vents: vec![],
         sockets: vec![],
         screws: 4,
+        first_cable: d.board.is_pi().then_some(150),
     };
 
     // Controller, on a carrier or straight on posts.
     let c_at = base[0].at;
     let mut board_at = c_at;
     let mut board_z = t + FLOOR_GAP;
-    if let Some(c) = &plan {
+    if pi {
+        raspberry_pi(&mut out, d, plan.as_ref(), board_at, board_z);
+    } else if let Some(c) = &plan {
         push_box(
             &mut out,
             "carrier",
@@ -336,10 +411,25 @@ pub fn layout(d: &Design) -> MakeyResult<Layout> {
         board_size,
         board_z,
     );
-    let usb = d.board.usb.as_ref().ok_or_else(|| {
-        MakeyError::InvalidInput(format!("board '{}' has no USB data", d.board.id))
-    })?;
-    out.usb = [board_at[1] + usb.at[1], board_z + PCB_MM + 1.6];
+    if let Some(usb) = &d.board.usb {
+        out.ports.push(PortCut {
+            name: "USB-C".into(),
+            side: "left".into(),
+            at: [board_at[1] + usb.at[1], board_z + PCB_MM + 1.6],
+            cut: USB_CUT,
+            plug: USB_PLUG,
+        });
+    }
+    for p in &d.board.ports {
+        let along = usize::from(p.side != "bottom");
+        out.ports.push(PortCut {
+            name: p.name.clone(),
+            side: p.side.clone(),
+            at: [board_at[along] + p.at, board_z + PCB_MM + p.up],
+            cut: p.cut,
+            plug: p.cut.map(|v| v - 1.0),
+        });
+    }
 
     // Other base parts.
     for i in &base[1..] {
@@ -458,7 +548,11 @@ pub fn layout(d: &Design) -> MakeyResult<Layout> {
     for s in out.sockets.iter_mut().filter(|s| s.1 == Home::Lid) {
         s.2[2] += out.base_h;
     }
-    out.screws += out.mounts.iter().filter(|m| m.screw).count();
+    out.screws += out
+        .mounts
+        .iter()
+        .filter(|m| m.screw && m.pilot == PILOT)
+        .count();
 
     // Wires to parts outside the case leave through the right wall.
     for n in 0..outside {
@@ -466,6 +560,16 @@ pub fn layout(d: &Design) -> MakeyResult<Layout> {
         let z = out.base_h - 8.0;
         out.cable_exits
             .push([w - t - 0.5, y - 4.5, z - 2.5, w + 0.5, y + 4.5, z + 2.5]);
+    }
+    if pi {
+        // High in the long walls, clear of the sockets.
+        let top = out.base_h - 3.0;
+        for n in -5..=5 {
+            let x = w / 2.0 + f64::from(n) * 6.0;
+            for (y0, y1) in [(-0.5, t + 0.5), (depth - t - 0.5, depth + 0.5)] {
+                out.vents.push([x - 1.0, y0, top - 7.0, x + 1.0, y1, top]);
+            }
+        }
     }
     for i in base[1..].iter().filter(|i| i.part.is_some_and(|p| p.vent)) {
         let mid = i.at[0] + i.size[0] / 2.0;
@@ -477,6 +581,29 @@ pub fn layout(d: &Design) -> MakeyResult<Layout> {
             }
         }
     }
+    // A slot close to another opening would leave a sliver that snaps.
+    let solid: Vec<[f64; 6]> = out
+        .ports
+        .iter()
+        .map(|p| out.port_box(p))
+        .chain(out.cable_exits.iter().copied())
+        .collect();
+    out.vents.retain(|v| {
+        !solid
+            .iter()
+            .any(|s| (0..3).all(|k| v[k] < s[k + 3] + RIB && s[k] < v[k + 3] + RIB))
+    });
+    let mut kept: Vec<[f64; 6]> = Vec::new();
+    for v in std::mem::take(&mut out.vents) {
+        if !kept
+            .iter()
+            .any(|s| (0..3).all(|k| v[k] < s[k + 3] + RIB && s[k] < v[k + 3] + RIB))
+        {
+            kept.push(v);
+        }
+    }
+    out.vents = kept;
+
     Ok(out)
 }
 
@@ -491,7 +618,54 @@ fn mount(owner: &str, home: Home, at: [f64; 2], seat_z: f64, screw: bool) -> Mou
         at,
         seat_z,
         screw,
+        pilot: PILOT,
+        post: POST_OD,
     }
+}
+
+/// A Raspberry Pi on posts, with what sits on its header: a custom board on
+/// stand-offs, or the loose sockets of a cable.
+fn raspberry_pi(out: &mut Layout, d: &Design, plan: Option<&carrier::Plan>, at: [f64; 2], z: f64) {
+    for h in &d.board.holes {
+        let mut m = mount("controller", Home::Base, add(at, [h[0], h[1]]), z, true);
+        if plan.is_some() {
+            (m.pilot, m.post) = (STANDOFF_PILOT, STANDOFF_POST);
+        }
+        out.mounts.push(m);
+    }
+    let Some(c) = plan else {
+        if let Some(q) = d.board.qt.first().filter(|_| has_cables(d)) {
+            let c = add(at, q.at);
+            out.envelopes.push(Envelope {
+                owner: "controller".into(),
+                what: "cable sockets".into(),
+                home: Home::Base,
+                min: [c[0] - 4.0, c[1] - 2.6, z + PCB_MM + 8.6],
+                max: [c[0] + 4.0, c[1] + 2.6, z + PCB_MM + 20.0],
+            });
+        }
+        return;
+    };
+    let hat_z = z + PCB_MM + d.board.hat_gap_mm;
+    push_box(out, "carrier", "PCB", Home::Base, at, c.size, hat_z);
+    for b in &c.tall {
+        out.envelopes.push(Envelope {
+            owner: "carrier".into(),
+            what: b.name.clone(),
+            home: Home::Base,
+            min: [at[0] + b.rect[0], at[1] + b.rect[1], hat_z + PCB_MM],
+            max: [
+                at[0] + b.rect[2],
+                at[1] + b.rect[3],
+                hat_z + PCB_MM + b.tall_mm,
+            ],
+        });
+    }
+}
+
+/// Some part joins with a STEMMA QT cable.
+pub fn has_cables(d: &Design) -> bool {
+    d.parts.iter().any(|p| !p.part.qt.is_empty())
 }
 
 /// Four posts to sit on and a low wall at each corner. Foam tape holds it down.
@@ -604,15 +778,11 @@ pub fn case_json(name: &str, l: &Layout) -> Value {
         .iter()
         .map(|p| json!({"x": r(p[0]), "y": r(p[1]), "size": CORNER, "pilot": PILOT, "depth": 8.0}))
         .collect();
-    let usb = [
-        -0.5,
-        l.usb[0] - USB_CUT[0] / 2.0,
-        l.usb[1] - USB_CUT[1] / 2.0,
-        l.wall + 0.5,
-        l.usb[0] + USB_CUT[0] / 2.0,
-        l.usb[1] + USB_CUT[1] / 2.0,
-    ];
-    let mut cuts = vec![json!({"what": "USB-C", "box": rb(&usb)})];
+    let mut cuts: Vec<Value> = l
+        .ports
+        .iter()
+        .map(|p| json!({"what": p.name, "box": rb(&l.port_box(p))}))
+        .collect();
     cuts.extend(
         l.cable_exits
             .iter()
@@ -631,8 +801,8 @@ pub fn case_json(name: &str, l: &Layout) -> Value {
         "corner_radius": 3.0, "lid_screw_hole": 2.4,
         "corner_posts": corners,
         "base_posts": posts(Home::Base).map(|m| json!({
-            "for": m.owner, "x": r(m.at[0]), "y": r(m.at[1]), "top": r(m.seat_z), "od": POST_OD,
-            "pilot": if m.screw { PILOT } else { 0.0 }, "depth": FLOOR_GAP,
+            "for": m.owner, "x": r(m.at[0]), "y": r(m.at[1]), "top": r(m.seat_z), "od": m.post,
+            "pilot": if m.screw { m.pilot } else { 0.0 }, "depth": FLOOR_GAP,
         })).collect::<Vec<_>>(),
         "lid_posts": posts(Home::Lid).map(|m| {
             let length = l.base_h - m.seat_z;

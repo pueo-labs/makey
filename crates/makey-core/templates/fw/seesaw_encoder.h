@@ -32,6 +32,8 @@ struct KnobPart : I2cPart {
     if (!chip.begin(address)) return false;
     bus.failed = false;  // it does not answer while it resets
     chip.pinMode(24, INPUT_PULLUP);
+    chip.setEncoderPosition(1000000);  // a restart, which counts from 0, then stands out
+    delay(5);
     zero = position + chip.getEncoderPosition();
     contact = Debounce();
     last = millis();

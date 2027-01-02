@@ -1119,6 +1119,1264 @@
    ],
    "onboard_i2c": {},
    "psram": false
+  },
+  {
+   "id": "pi-5",
+   "kind": "board",
+   "does": "",
+   "family": "pi",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 6007,
+    "name": "Raspberry Pi 5 - 2 GB RAM",
+    "url": "https://www.adafruit.com/product/6007",
+    "price_usd": 90.0,
+    "in_stock": false,
+    "checked": "2027-01-01"
+   },
+   "mcu": "Raspberry Pi",
+   "size_mm": [
+    85.0,
+    56.0
+   ],
+   "holes": [
+    [
+     3.5,
+     3.5,
+     2.7
+    ],
+    [
+     3.5,
+     52.5,
+     2.7
+    ],
+    [
+     61.5,
+     3.5,
+     2.7
+    ],
+    [
+     61.5,
+     52.5,
+     2.7
+    ]
+   ],
+   "pins": [
+    {
+     "header": "P1",
+     "pin": 1,
+     "at": [
+      8.37,
+      51.23
+     ],
+     "net": "3V3",
+     "role": "3V3",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 2,
+     "at": [
+      8.37,
+      53.77
+     ],
+     "net": "5V",
+     "role": "5V",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 3,
+     "at": [
+      10.91,
+      51.23
+     ],
+     "net": "SDA",
+     "role": "GPIO",
+     "gpio": 2
+    },
+    {
+     "header": "P1",
+     "pin": 4,
+     "at": [
+      10.91,
+      53.77
+     ],
+     "net": "5V",
+     "role": "5V",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 5,
+     "at": [
+      13.45,
+      51.23
+     ],
+     "net": "SCL",
+     "role": "GPIO",
+     "gpio": 3
+    },
+    {
+     "header": "P1",
+     "pin": 6,
+     "at": [
+      13.45,
+      53.77
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 7,
+     "at": [
+      15.99,
+      51.23
+     ],
+     "net": "GPIO4",
+     "role": "GPIO",
+     "gpio": 4
+    },
+    {
+     "header": "P1",
+     "pin": 8,
+     "at": [
+      15.99,
+      53.77
+     ],
+     "net": "TX",
+     "role": "GPIO",
+     "gpio": 14
+    },
+    {
+     "header": "P1",
+     "pin": 9,
+     "at": [
+      18.53,
+      51.23
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 10,
+     "at": [
+      18.53,
+      53.77
+     ],
+     "net": "RX",
+     "role": "GPIO",
+     "gpio": 15
+    },
+    {
+     "header": "P1",
+     "pin": 11,
+     "at": [
+      21.07,
+      51.23
+     ],
+     "net": "GPIO17",
+     "role": "GPIO",
+     "gpio": 17
+    },
+    {
+     "header": "P1",
+     "pin": 12,
+     "at": [
+      21.07,
+      53.77
+     ],
+     "net": "GPIO18",
+     "role": "GPIO",
+     "gpio": 18
+    },
+    {
+     "header": "P1",
+     "pin": 13,
+     "at": [
+      23.61,
+      51.23
+     ],
+     "net": "GPIO27",
+     "role": "GPIO",
+     "gpio": 27
+    },
+    {
+     "header": "P1",
+     "pin": 14,
+     "at": [
+      23.61,
+      53.77
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 15,
+     "at": [
+      26.15,
+      51.23
+     ],
+     "net": "GPIO22",
+     "role": "GPIO",
+     "gpio": 22
+    },
+    {
+     "header": "P1",
+     "pin": 16,
+     "at": [
+      26.15,
+      53.77
+     ],
+     "net": "GPIO23",
+     "role": "GPIO",
+     "gpio": 23
+    },
+    {
+     "header": "P1",
+     "pin": 17,
+     "at": [
+      28.69,
+      51.23
+     ],
+     "net": "3V3",
+     "role": "3V3",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 18,
+     "at": [
+      28.69,
+      53.77
+     ],
+     "net": "GPIO24",
+     "role": "GPIO",
+     "gpio": 24
+    },
+    {
+     "header": "P1",
+     "pin": 19,
+     "at": [
+      31.23,
+      51.23
+     ],
+     "net": "MOSI",
+     "role": "GPIO",
+     "gpio": 10
+    },
+    {
+     "header": "P1",
+     "pin": 20,
+     "at": [
+      31.23,
+      53.77
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 21,
+     "at": [
+      33.77,
+      51.23
+     ],
+     "net": "MISO",
+     "role": "GPIO",
+     "gpio": 9
+    },
+    {
+     "header": "P1",
+     "pin": 22,
+     "at": [
+      33.77,
+      53.77
+     ],
+     "net": "GPIO25",
+     "role": "GPIO",
+     "gpio": 25
+    },
+    {
+     "header": "P1",
+     "pin": 23,
+     "at": [
+      36.31,
+      51.23
+     ],
+     "net": "SCK",
+     "role": "GPIO",
+     "gpio": 11
+    },
+    {
+     "header": "P1",
+     "pin": 24,
+     "at": [
+      36.31,
+      53.77
+     ],
+     "net": "CE0",
+     "role": "GPIO",
+     "gpio": 8
+    },
+    {
+     "header": "P1",
+     "pin": 25,
+     "at": [
+      38.85,
+      51.23
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 26,
+     "at": [
+      38.85,
+      53.77
+     ],
+     "net": "CE1",
+     "role": "GPIO",
+     "gpio": 7
+    },
+    {
+     "header": "P1",
+     "pin": 27,
+     "at": [
+      41.39,
+      51.23
+     ],
+     "net": "ID_SD",
+     "role": "ID",
+     "gpio": 0
+    },
+    {
+     "header": "P1",
+     "pin": 28,
+     "at": [
+      41.39,
+      53.77
+     ],
+     "net": "ID_SC",
+     "role": "ID",
+     "gpio": 1
+    },
+    {
+     "header": "P1",
+     "pin": 29,
+     "at": [
+      43.93,
+      51.23
+     ],
+     "net": "GPIO5",
+     "role": "GPIO",
+     "gpio": 5
+    },
+    {
+     "header": "P1",
+     "pin": 30,
+     "at": [
+      43.93,
+      53.77
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 31,
+     "at": [
+      46.47,
+      51.23
+     ],
+     "net": "GPIO6",
+     "role": "GPIO",
+     "gpio": 6
+    },
+    {
+     "header": "P1",
+     "pin": 32,
+     "at": [
+      46.47,
+      53.77
+     ],
+     "net": "GPIO12",
+     "role": "GPIO",
+     "gpio": 12
+    },
+    {
+     "header": "P1",
+     "pin": 33,
+     "at": [
+      49.01,
+      51.23
+     ],
+     "net": "GPIO13",
+     "role": "GPIO",
+     "gpio": 13
+    },
+    {
+     "header": "P1",
+     "pin": 34,
+     "at": [
+      49.01,
+      53.77
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 35,
+     "at": [
+      51.55,
+      51.23
+     ],
+     "net": "GPIO19",
+     "role": "GPIO",
+     "gpio": 19
+    },
+    {
+     "header": "P1",
+     "pin": 36,
+     "at": [
+      51.55,
+      53.77
+     ],
+     "net": "GPIO16",
+     "role": "GPIO",
+     "gpio": 16
+    },
+    {
+     "header": "P1",
+     "pin": 37,
+     "at": [
+      54.09,
+      51.23
+     ],
+     "net": "GPIO26",
+     "role": "GPIO",
+     "gpio": 26
+    },
+    {
+     "header": "P1",
+     "pin": 38,
+     "at": [
+      54.09,
+      53.77
+     ],
+     "net": "GPIO20",
+     "role": "GPIO",
+     "gpio": 20
+    },
+    {
+     "header": "P1",
+     "pin": 39,
+     "at": [
+      56.63,
+      51.23
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 40,
+     "at": [
+      56.63,
+      53.77
+     ],
+     "net": "GPIO21",
+     "role": "GPIO",
+     "gpio": 21
+    }
+   ],
+   "qt": [
+    {
+     "at": [
+      10.9,
+      52.5
+     ],
+     "side": "top"
+    }
+   ],
+   "tall": [
+    {
+     "name": "header",
+     "side": "top",
+     "box": [
+      7.1,
+      49.9,
+      57.9,
+      55.1
+     ],
+     "tall_mm": 8.5
+    },
+    {
+     "name": "USB-C",
+     "side": "top",
+     "box": [
+      6.7,
+      -1.0,
+      15.7,
+      6.3
+     ],
+     "tall_mm": 3.4
+    },
+    {
+     "name": "HDMI 0",
+     "side": "top",
+     "box": [
+      22.5,
+      -1.5,
+      29.1,
+      7.0
+     ],
+     "tall_mm": 3.6
+    },
+    {
+     "name": "HDMI 1",
+     "side": "top",
+     "box": [
+      35.9,
+      -1.5,
+      42.5,
+      7.0
+     ],
+     "tall_mm": 3.6
+    },
+    {
+     "name": "network",
+     "side": "top",
+     "box": [
+      66.7,
+      2.2,
+      88.0,
+      18.2
+     ],
+     "tall_mm": 13.6
+    },
+    {
+     "name": "USB A",
+     "side": "top",
+     "box": [
+      70.9,
+      22.1,
+      88.0,
+      36.1
+     ],
+     "tall_mm": 16.2
+    },
+    {
+     "name": "USB B",
+     "side": "top",
+     "box": [
+      70.9,
+      40.0,
+      88.0,
+      54.0
+     ],
+     "tall_mm": 16.2
+    },
+    {
+     "name": "cooler and chips",
+     "side": "top",
+     "box": [
+      7.0,
+      8.0,
+      65.0,
+      48.5
+     ],
+     "tall_mm": 14.5
+    },
+    {
+     "name": "SD card",
+     "side": "bottom",
+     "box": [
+      -2.6,
+      22.0,
+      15.0,
+      34.0
+     ],
+     "tall_mm": 1.8
+    }
+   ],
+   "ports": [
+    {
+     "name": "USB-C power",
+     "side": "bottom",
+     "at": 11.2,
+     "up": 1.6,
+     "cut": [
+      13.4,
+      7.6
+     ]
+    },
+    {
+     "name": "HDMI",
+     "side": "bottom",
+     "at": 32.5,
+     "up": 1.7,
+     "cut": [
+      27.5,
+      8.0
+     ]
+    },
+    {
+     "name": "network",
+     "side": "right",
+     "at": 10.2,
+     "up": 6.8,
+     "cut": [
+      17.0,
+      15.0
+     ]
+    },
+    {
+     "name": "USB",
+     "side": "right",
+     "at": 38.05,
+     "up": 8.1,
+     "cut": [
+      35.5,
+      18.0
+     ]
+    },
+    {
+     "name": "power button",
+     "side": "left",
+     "at": 18.4,
+     "up": 1.5,
+     "cut": [
+      6.0,
+      5.0
+     ]
+    }
+   ],
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "strapping": [
+    0,
+    1
+   ],
+   "input_only": [],
+   "led_pins": [],
+   "onboard_i2c": {},
+   "geometry_basis": "outline, holes, header and port centres from the official drawing; component heights and openings are allowances to measure",
+   "max_ma": 2400,
+   "supply_ma": 5000,
+   "rail_ma": 500,
+   "hat_gap_mm": 16.0,
+   "also": [
+    "cooler"
+   ]
+  },
+  {
+   "id": "pi-zero-2w",
+   "kind": "board",
+   "does": "",
+   "family": "pi",
+   "product": {
+    "maker": "Adafruit",
+    "pid": 6008,
+    "name": "Raspberry Pi Zero 2W with Header",
+    "url": "https://www.adafruit.com/product/6008",
+    "price_usd": 19.8,
+    "in_stock": false,
+    "checked": "2027-01-01"
+   },
+   "mcu": "Raspberry Pi",
+   "size_mm": [
+    65.0,
+    30.0
+   ],
+   "holes": [
+    [
+     3.5,
+     3.5,
+     2.7
+    ],
+    [
+     3.5,
+     26.5,
+     2.7
+    ],
+    [
+     61.5,
+     3.5,
+     2.7
+    ],
+    [
+     61.5,
+     26.5,
+     2.7
+    ]
+   ],
+   "pins": [
+    {
+     "header": "P1",
+     "pin": 1,
+     "at": [
+      8.37,
+      25.23
+     ],
+     "net": "3V3",
+     "role": "3V3",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 2,
+     "at": [
+      8.37,
+      27.77
+     ],
+     "net": "5V",
+     "role": "5V",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 3,
+     "at": [
+      10.91,
+      25.23
+     ],
+     "net": "SDA",
+     "role": "GPIO",
+     "gpio": 2
+    },
+    {
+     "header": "P1",
+     "pin": 4,
+     "at": [
+      10.91,
+      27.77
+     ],
+     "net": "5V",
+     "role": "5V",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 5,
+     "at": [
+      13.45,
+      25.23
+     ],
+     "net": "SCL",
+     "role": "GPIO",
+     "gpio": 3
+    },
+    {
+     "header": "P1",
+     "pin": 6,
+     "at": [
+      13.45,
+      27.77
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 7,
+     "at": [
+      15.99,
+      25.23
+     ],
+     "net": "GPIO4",
+     "role": "GPIO",
+     "gpio": 4
+    },
+    {
+     "header": "P1",
+     "pin": 8,
+     "at": [
+      15.99,
+      27.77
+     ],
+     "net": "TX",
+     "role": "GPIO",
+     "gpio": 14
+    },
+    {
+     "header": "P1",
+     "pin": 9,
+     "at": [
+      18.53,
+      25.23
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 10,
+     "at": [
+      18.53,
+      27.77
+     ],
+     "net": "RX",
+     "role": "GPIO",
+     "gpio": 15
+    },
+    {
+     "header": "P1",
+     "pin": 11,
+     "at": [
+      21.07,
+      25.23
+     ],
+     "net": "GPIO17",
+     "role": "GPIO",
+     "gpio": 17
+    },
+    {
+     "header": "P1",
+     "pin": 12,
+     "at": [
+      21.07,
+      27.77
+     ],
+     "net": "GPIO18",
+     "role": "GPIO",
+     "gpio": 18
+    },
+    {
+     "header": "P1",
+     "pin": 13,
+     "at": [
+      23.61,
+      25.23
+     ],
+     "net": "GPIO27",
+     "role": "GPIO",
+     "gpio": 27
+    },
+    {
+     "header": "P1",
+     "pin": 14,
+     "at": [
+      23.61,
+      27.77
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 15,
+     "at": [
+      26.15,
+      25.23
+     ],
+     "net": "GPIO22",
+     "role": "GPIO",
+     "gpio": 22
+    },
+    {
+     "header": "P1",
+     "pin": 16,
+     "at": [
+      26.15,
+      27.77
+     ],
+     "net": "GPIO23",
+     "role": "GPIO",
+     "gpio": 23
+    },
+    {
+     "header": "P1",
+     "pin": 17,
+     "at": [
+      28.69,
+      25.23
+     ],
+     "net": "3V3",
+     "role": "3V3",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 18,
+     "at": [
+      28.69,
+      27.77
+     ],
+     "net": "GPIO24",
+     "role": "GPIO",
+     "gpio": 24
+    },
+    {
+     "header": "P1",
+     "pin": 19,
+     "at": [
+      31.23,
+      25.23
+     ],
+     "net": "MOSI",
+     "role": "GPIO",
+     "gpio": 10
+    },
+    {
+     "header": "P1",
+     "pin": 20,
+     "at": [
+      31.23,
+      27.77
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 21,
+     "at": [
+      33.77,
+      25.23
+     ],
+     "net": "MISO",
+     "role": "GPIO",
+     "gpio": 9
+    },
+    {
+     "header": "P1",
+     "pin": 22,
+     "at": [
+      33.77,
+      27.77
+     ],
+     "net": "GPIO25",
+     "role": "GPIO",
+     "gpio": 25
+    },
+    {
+     "header": "P1",
+     "pin": 23,
+     "at": [
+      36.31,
+      25.23
+     ],
+     "net": "SCK",
+     "role": "GPIO",
+     "gpio": 11
+    },
+    {
+     "header": "P1",
+     "pin": 24,
+     "at": [
+      36.31,
+      27.77
+     ],
+     "net": "CE0",
+     "role": "GPIO",
+     "gpio": 8
+    },
+    {
+     "header": "P1",
+     "pin": 25,
+     "at": [
+      38.85,
+      25.23
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 26,
+     "at": [
+      38.85,
+      27.77
+     ],
+     "net": "CE1",
+     "role": "GPIO",
+     "gpio": 7
+    },
+    {
+     "header": "P1",
+     "pin": 27,
+     "at": [
+      41.39,
+      25.23
+     ],
+     "net": "ID_SD",
+     "role": "ID",
+     "gpio": 0
+    },
+    {
+     "header": "P1",
+     "pin": 28,
+     "at": [
+      41.39,
+      27.77
+     ],
+     "net": "ID_SC",
+     "role": "ID",
+     "gpio": 1
+    },
+    {
+     "header": "P1",
+     "pin": 29,
+     "at": [
+      43.93,
+      25.23
+     ],
+     "net": "GPIO5",
+     "role": "GPIO",
+     "gpio": 5
+    },
+    {
+     "header": "P1",
+     "pin": 30,
+     "at": [
+      43.93,
+      27.77
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 31,
+     "at": [
+      46.47,
+      25.23
+     ],
+     "net": "GPIO6",
+     "role": "GPIO",
+     "gpio": 6
+    },
+    {
+     "header": "P1",
+     "pin": 32,
+     "at": [
+      46.47,
+      27.77
+     ],
+     "net": "GPIO12",
+     "role": "GPIO",
+     "gpio": 12
+    },
+    {
+     "header": "P1",
+     "pin": 33,
+     "at": [
+      49.01,
+      25.23
+     ],
+     "net": "GPIO13",
+     "role": "GPIO",
+     "gpio": 13
+    },
+    {
+     "header": "P1",
+     "pin": 34,
+     "at": [
+      49.01,
+      27.77
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 35,
+     "at": [
+      51.55,
+      25.23
+     ],
+     "net": "GPIO19",
+     "role": "GPIO",
+     "gpio": 19
+    },
+    {
+     "header": "P1",
+     "pin": 36,
+     "at": [
+      51.55,
+      27.77
+     ],
+     "net": "GPIO16",
+     "role": "GPIO",
+     "gpio": 16
+    },
+    {
+     "header": "P1",
+     "pin": 37,
+     "at": [
+      54.09,
+      25.23
+     ],
+     "net": "GPIO26",
+     "role": "GPIO",
+     "gpio": 26
+    },
+    {
+     "header": "P1",
+     "pin": 38,
+     "at": [
+      54.09,
+      27.77
+     ],
+     "net": "GPIO20",
+     "role": "GPIO",
+     "gpio": 20
+    },
+    {
+     "header": "P1",
+     "pin": 39,
+     "at": [
+      56.63,
+      25.23
+     ],
+     "net": "GND",
+     "role": "GND",
+     "gpio": null
+    },
+    {
+     "header": "P1",
+     "pin": 40,
+     "at": [
+      56.63,
+      27.77
+     ],
+     "net": "GPIO21",
+     "role": "GPIO",
+     "gpio": 21
+    }
+   ],
+   "qt": [
+    {
+     "at": [
+      10.9,
+      26.5
+     ],
+     "side": "top"
+    }
+   ],
+   "tall": [
+    {
+     "name": "header",
+     "side": "top",
+     "box": [
+      7.1,
+      23.9,
+      57.9,
+      29.1
+     ],
+     "tall_mm": 8.5
+    },
+    {
+     "name": "mini HDMI",
+     "side": "top",
+     "box": [
+      6.8,
+      -0.8,
+      18.0,
+      6.9
+     ],
+     "tall_mm": 3.4
+    },
+    {
+     "name": "USB",
+     "side": "top",
+     "box": [
+      37.6,
+      -1.2,
+      45.2,
+      5.0
+     ],
+     "tall_mm": 2.8
+    },
+    {
+     "name": "USB power",
+     "side": "top",
+     "box": [
+      50.2,
+      -1.2,
+      57.8,
+      5.0
+     ],
+     "tall_mm": 2.8
+    },
+    {
+     "name": "SD card",
+     "side": "top",
+     "box": [
+      -2.6,
+      11.0,
+      13.0,
+      23.0
+     ],
+     "tall_mm": 1.6
+    },
+    {
+     "name": "chips",
+     "side": "top",
+     "box": [
+      14.0,
+      6.9,
+      50.5,
+      22.0
+     ],
+     "tall_mm": 1.8
+    }
+   ],
+   "ports": [
+    {
+     "name": "mini HDMI",
+     "side": "bottom",
+     "at": 12.4,
+     "up": 1.7,
+     "cut": [
+      14.6,
+      9.0
+     ]
+    },
+    {
+     "name": "USB and power",
+     "side": "bottom",
+     "at": 47.7,
+     "up": 1.4,
+     "cut": [
+      24.6,
+      9.0
+     ]
+    }
+   ],
+   "power_basis": "planning allowance, not a datasheet maximum",
+   "strapping": [
+    0,
+    1
+   ],
+   "input_only": [],
+   "led_pins": [],
+   "onboard_i2c": {},
+   "geometry_basis": "outline, holes, header and port centres from the official drawing; component heights and openings are allowances to measure",
+   "max_ma": 700,
+   "supply_ma": 2000,
+   "rail_ma": 500,
+   "hat_gap_mm": 11.0
   }
  ],
  "parts": [
@@ -2704,6 +3962,60 @@
    "url": "https://www.adafruit.com/product/380",
    "price_usd": 0.95,
    "in_stock": false,
+   "checked": "2027-01-01"
+  },
+  "cable-pi": {
+   "maker": "Adafruit",
+   "pid": 4397,
+   "name": "STEMMA QT / Qwiic JST SH 4-pin Cable with Premium Female Sockets",
+   "url": "https://www.adafruit.com/product/4397",
+   "price_usd": 0.95,
+   "in_stock": true,
+   "checked": "2027-01-01"
+  },
+  "header-11": {
+   "maker": "Adafruit",
+   "pid": 2222,
+   "name": "GPIO Header for Raspberry Pi A+/B+/Pi 2/Pi 3/Pi 4/Zero",
+   "url": "https://www.adafruit.com/product/2222",
+   "price_usd": 1.5,
+   "in_stock": true,
+   "checked": "2027-01-01"
+  },
+  "header-16": {
+   "maker": "Adafruit",
+   "pid": 1979,
+   "name": "Stacking Header - 2x20 Extra Tall Header",
+   "url": "https://www.adafruit.com/product/1979",
+   "price_usd": 2.95,
+   "in_stock": true,
+   "checked": "2027-01-01"
+  },
+  "standoff-11": {
+   "maker": "Adafruit",
+   "pid": 2336,
+   "name": "Brass M2.5 Standoffs for Pi HATs - Black Plated - Pack of 2",
+   "url": "https://www.adafruit.com/product/2336",
+   "price_usd": 0.75,
+   "in_stock": false,
+   "checked": "2027-01-01"
+  },
+  "standoff-16": {
+   "maker": "Adafruit",
+   "pid": 2337,
+   "name": "Brass M2.5 Standoffs 16mm tall - Black Plated - Pack of 2",
+   "url": "https://www.adafruit.com/product/2337",
+   "price_usd": 1.25,
+   "in_stock": true,
+   "checked": "2027-01-01"
+  },
+  "cooler": {
+   "maker": "Adafruit",
+   "pid": 5815,
+   "name": "Official Raspberry Pi 5 Active Cooler",
+   "url": "https://www.adafruit.com/product/5815",
+   "price_usd": 13.5,
+   "in_stock": true,
    "checked": "2027-01-01"
   }
  }

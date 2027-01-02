@@ -13,6 +13,7 @@ pub const ROUTE_PY: &str = include_str!("../../templates/route.py");
 const P: f64 = 2.54;
 const BOARD_Y: f64 = 2.0;
 const HOLE: f64 = 2.2;
+const SIGNAL_MM: f64 = 0.35;
 
 #[derive(Debug, Clone)]
 pub struct Pad {
@@ -66,6 +67,11 @@ pub struct Plan {
     pub holes: Vec<[f64; 2]>,
     pub tall: Vec<TallBox>,
     pub comps: Vec<Comp>,
+    pub hole_mm: f64,
+    /// Width of 5 V, LED and ground tracks.
+    pub power_mm: f64,
+    /// Sits on a Raspberry Pi's header instead of under the controller.
+    pub on_top: bool,
 }
 
 fn tall(name: &str, rect: [f64; 4], h: f64) -> TallBox {
@@ -154,6 +160,9 @@ fn two_pin(r: &str, value: &str, kind: &str, at: [f64; 2], nets: [&str; 2], note
 }
 
 pub fn plan(d: &Design) -> Plan {
+    if d.board.is_pi() {
+        return plan_on_top(d);
+    }
     let wired: Vec<&Placed> = d.parts.iter().filter(|p| p.part.wired.is_some()).collect();
     let leds: Vec<&Placed> = wired
         .iter()
@@ -308,6 +317,225 @@ pub fn plan(d: &Design) -> Plan {
         ],
         tall: boxes,
         comps,
+        hole_mm: HOLE,
+        power_mm: 0.9,
+        on_top: false,
+    }
+}
+
+/// A block of parts to place on a board that sits on a Raspberry Pi.
+struct Block {
+    size: [f64; 2],
+    comps: Vec<Comp>,
+    /// Height above the board, over the whole block.
+    tall: Option<(String, f64)>,
+}
+
+/// A board for the 40-pin header. It uses the Raspberry Pi's own coordinates, so
+/// its mounting holes and header line up by construction. It fills the space
+/// below the header first and grows past it only if it must.
+fn plan_on_top(d: &Design) -> Plan {
+    const EDGE: f64 = 1.5;
+    let wired: Vec<&Placed> = d.parts.iter().filter(|p| p.part.wired.is_some()).collect();
+    let [bw, bh] = [65.0, d.board.size_mm.map_or(56.0, |s| s[1])];
+    let row = d.board.holes.iter().map(|h| h[1]).fold(0.0, f64::max);
+    let joined = super::case::has_cables(d);
+    let pin_net = |p: &super::library::HeaderPin| -> Option<String> {
+        match p.role.as_str() {
+            "GND" => Some("GND".into()),
+            "5V" => wired
+                .iter()
+                .any(|w| w.wires.contains_key("5V"))
+                .then(|| "+5V".into()),
+            "3V3" => joined.then(|| "+3V3".into()),
+            "GPIO" if joined && matches!(p.net.as_str(), "SDA" | "SCL") => Some(p.net.clone()),
+            _ => wired
+                .iter()
+                .find(|w| w.wires.get("SIG").is_some_and(|s| s.pin == p.pin))
+                .map(|w| gpio_net(w)),
+        }
+    };
+    let first = d.board.pins.first().map_or([0.0; 2], |p| p.at);
+    let mut comps = vec![Comp {
+        reference: "U1".into(),
+        value: d.board.id.clone(),
+        footprint: "Pi_Header".into(),
+        at: first,
+        pads: d
+            .board
+            .pins
+            .iter()
+            .map(|p| Pad {
+                number: p.pin.to_string(),
+                name: p.net.clone(),
+                at: [p.at[0] - first[0], p.at[1] - first[1]],
+                net: pin_net(p),
+            })
+            .collect(),
+        drill: 1.0,
+        pad_mm: 1.7,
+        body: [-1.4, -1.4, 19.0 * P + 1.4, P + 1.4],
+        yards: vec![[-1.6, -1.6, 19.0 * P + 1.6, P + 1.6]],
+        note: "2x20 female header, fitted underneath".into(),
+    }];
+
+    let connector =
+        |reference: String, value: String, pins: Vec<(String, String)>, note: String| {
+            let w = P * (pins.len() - 1) as f64;
+            // Room for the name above and the pin labels below.
+            let size = [w + 5.6, 8.6];
+            Block {
+                size,
+                tall: Some((format!("{reference} plug"), 15.0)),
+                comps: vec![Comp {
+                    reference,
+                    value,
+                    footprint: format!("Wires_1x{:02}", pins.len()),
+                    at: [2.8, 4.2],
+                    pads: pins
+                        .into_iter()
+                        .enumerate()
+                        .map(|(k, (name, net))| Pad {
+                            number: (k + 1).to_string(),
+                            name,
+                            at: [P * k as f64, 0.0],
+                            net: Some(net),
+                        })
+                        .collect(),
+                    drill: 1.0,
+                    pad_mm: 1.7,
+                    body: [-1.27, -1.27, w + 1.27, 1.27],
+                    yards: vec![[-1.5, -1.5, w + 1.5, 1.5]],
+                    note,
+                }],
+            }
+        };
+    let mut blocks: Vec<Block> = Vec::new();
+    for (i, p) in wired.iter().enumerate() {
+        let pins = p.part.wired.as_ref().map_or(&[][..], |w| &w.pins);
+        blocks.push(connector(
+            format!("J{}", i + 1),
+            p.id.clone(),
+            pins.iter()
+                .map(|pin| (pin.clone(), net_for(p, pin)))
+                .collect(),
+            format!(
+                "{}-pin male header, or solder the wires directly",
+                pins.len()
+            ),
+        ));
+    }
+    if joined {
+        blocks.push(connector(
+            format!("J{}", wired.len() + 1),
+            "cable parts".into(),
+            [
+                ("3V", "+3V3"),
+                ("GND", "GND"),
+                ("SDA", "SDA"),
+                ("SCL", "SCL"),
+            ]
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .to_vec(),
+            "4-pin male header for the plug-in cable".into(),
+        ));
+    }
+    let leds: Vec<&&Placed> = wired
+        .iter()
+        .filter(|p| p.part.driver == "neopixel")
+        .collect();
+    if !leds.is_empty() {
+        blocks.push(Block {
+            size: [11.6, 12.0],
+            tall: Some(("C1".into(), 17.0)),
+            comps: vec![two_pin(
+                "C1",
+                "470uF 10V",
+                "CapRadial_D10_P5",
+                [3.3, 5.8],
+                ["LED_5V", "GND"],
+                "the stripe is minus",
+            )],
+        });
+        let mut small = vec![two_pin(
+            "D1",
+            "1N4001",
+            "Diode_DO41",
+            [1.9, 2.2],
+            ["LED_5V", "+5V"],
+            "lowers the LED supply to about 4.3 V so 3.3 V data is valid; the band goes to K",
+        )];
+        for (i, p) in leds.iter().enumerate() {
+            small.push(two_pin(
+                &format!("R{}", i + 1),
+                "330",
+                "Resistor_Axial",
+                [1.9, 7.0 + 4.0 * i as f64],
+                [&gpio_net(p), &net_for(p, "SIG")],
+                "protects the first LED's data input",
+            ));
+        }
+        blocks.push(Block {
+            size: [14.4, 9.0 + 4.0 * (leds.len() - 1) as f64],
+            tall: None,
+            comps: small,
+        });
+    }
+
+    // Shelves from the header down, then from the header up.
+    let (low, high) = (7.0, row - 4.4);
+    let mut tall_boxes = Vec::new();
+    let (mut x, mut y, mut shelf) = (EDGE, high, 0.0_f64);
+    let mut up = row + 4.4;
+    let mut above = false;
+    let mut top = bh;
+    for b in blocks {
+        let [w, h] = b.size;
+        if x + w > bw - EDGE {
+            x = EDGE;
+            if above {
+                up += shelf;
+            } else {
+                y -= shelf;
+            }
+            shelf = 0.0;
+        }
+        if !above && y - h < low {
+            (above, x, shelf) = (true, EDGE, 0.0);
+        }
+        let at = [x, if above { up } else { y - h }];
+        if above {
+            top = top.max(up + h + 1.0);
+        }
+        shelf = shelf.max(h);
+        x += w;
+        if let Some((name, t)) = b.tall {
+            tall_boxes.push(tall(
+                &name,
+                [at[0] + 1.0, at[1] + 1.0, at[0] + w - 1.0, at[1] + h - 1.0],
+                t,
+            ));
+        }
+        comps.extend(b.comps.into_iter().map(|mut c| {
+            c.at = [c.at[0] + at[0], c.at[1] + at[1]];
+            c
+        }));
+    }
+    if d.board.hat_gap_mm > 12.0 {
+        // The tall header's pins come right through the board.
+        tall_boxes.push(tall("header pins", [7.1, row - 2.6, 57.9, row + 2.6], 8.5));
+    }
+    Plan {
+        size: [bw, (top * 2.0).ceil() / 2.0],
+        board_at: [0.0; 2],
+        holes: d.board.holes.iter().map(|h| [h[0], h[1]]).collect(),
+        tall: tall_boxes,
+        comps,
+        hole_mm: 2.7,
+        // Passes between two header pins. IPC-2221 gives 1.2 A for a 10 C rise
+        // in 35 um copper; the LED diode allows 1 A.
+        power_mm: 0.4,
+        on_top: true,
     }
 }
 
@@ -354,7 +582,8 @@ pub fn kicad_files(d: &Design, plan: &Plan) -> Files {
     let mut files = vec![
         (format!("{name}.kicad_sch"), schematic(d, plan)),
         (format!("{name}.kicad_pcb"), board(d, plan)),
-        (format!("{name}.kicad_pro"), project(name)),
+        (format!("{name}.kicad_pro"), project(name, plan.power_mm)),
+        (format!("{name}.kicad_dru"), rules(plan.power_mm)),
         (
             "fp-lib-table".into(),
             "(fp_lib_table\n  (version 7)\n  (lib (name \"makey\")(type \"KiCad\")(uri \"${KIPRJMOD}/makey.pretty\")(options \"\")(descr \"\"))\n)\n".into(),
@@ -380,7 +609,10 @@ pub fn kicad_files(d: &Design, plan: &Plan) -> Files {
     }
     syms.push_str(")\n");
     files.push(("makey.kicad_sym".into(), syms));
-    files.push(("makey.pretty/Hole_M2.kicad_mod".into(), hole("H", None, d)));
+    files.push((
+        "makey.pretty/Hole_M2.kicad_mod".into(),
+        hole("H", None, plan.hole_mm, d),
+    ));
     Files { files }
 }
 
@@ -566,6 +798,7 @@ fn footprint(
     };
     let ref_at = match c.footprint.as_str() {
         "Feather_Sockets" => [-14.0, 10.2],
+        "Pi_Header" => [24.1, -2.4],
         "CapRadial_D10_P5" => [2.5, 2.6],
         "Diode_DO41" | "Resistor_Axial" => [5.08, 0.0],
         _ => [(c.body[0] + c.body[2]) / 2.0, 2.2],
@@ -614,8 +847,10 @@ fn footprint(
     s
 }
 
-fn hole(reference: &str, at: Option<[f64; 2]>, d: &Design) -> String {
+fn hole(reference: &str, at: Option<[f64; 2]>, size: f64, d: &Design) -> String {
     let key = format!("{}/{reference}/{}", d.slug, at.is_some());
+    // Stand-offs are metal: keep copper out from under their 5 mm faces.
+    let room = if size > HOLE { " (clearance 1.5)" } else { "" };
     let head = match at {
         Some([x, y]) => format!(
             "  (footprint \"makey:Hole_M2\" (layer \"F.Cu\") (uuid \"{}\") (at {} {})\n",
@@ -629,14 +864,24 @@ fn hole(reference: &str, at: Option<[f64; 2]>, d: &Design) -> String {
         }
     };
     format!(
-        "{head}    (property \"Reference\" {} (at 0 0 0) (layer \"F.Fab\") (uuid \"{}\") (effects (font (size 0.9 0.9) (thickness 0.14))))\n    (property \"Value\" \"Hole_M2\" (at 0 1.5 0) (layer \"F.Fab\") (uuid \"{}\") (effects (font (size 0.9 0.9) (thickness 0.14))))\n    (attr board_only exclude_from_pos_files exclude_from_bom)\n{}    (pad \"\" np_thru_hole circle (at 0 0) (size {HOLE} {HOLE}) (drill {HOLE}) (layers \"*.Cu\" \"*.Mask\") (uuid \"{}\"))\n{}",
+        "{head}    (property \"Reference\" {} (at 0 0 0) (layer \"F.Fab\") (uuid \"{}\") (effects (font (size 0.9 0.9) (thickness 0.14))))\n    (property \"Value\" \"Hole_M2\" (at 0 1.5 0) (layer \"F.Fab\") (uuid \"{}\") (effects (font (size 0.9 0.9) (thickness 0.14))))\n    (attr board_only exclude_from_pos_files exclude_from_bom)\n{}    (pad \"\" np_thru_hole circle (at 0 0) (size {size} {size}) (drill {size}){room} (layers \"*.Cu\" \"*.Mask\") (uuid \"{}\"))\n{}",
         q(if at.is_some() { reference } else { "REF**" }),
         uid(&format!("{key}r")),
         uid(&format!("{key}v")),
-        rect([-2.2, -2.2, 2.2, 2.2], "F.CrtYd", 0.05, &format!("{key}y")),
+        rect(
+            [-size, -size, size, size],
+            "F.CrtYd",
+            0.05,
+            &format!("{key}y")
+        ),
         uid(&format!("{key}p")),
         if at.is_some() { "  )\n" } else { ")\n" }
     )
+}
+
+/// The name printed beside a connector.
+pub fn board_label(id: &str) -> String {
+    id.chars().take(12).collect()
 }
 
 fn board(d: &Design, plan: &Plan) -> String {
@@ -665,7 +910,7 @@ fn board(d: &Design, plan: &Plan) -> String {
         s.push_str(&footprint(c, Some(&nets), x, y, d));
         if c.footprint.starts_with("Wires") {
             let mid = (c.body[0] + c.body[2]) / 2.0;
-            let label: String = c.value.chars().take(12).collect();
+            let label = board_label(&c.value);
             s.push_str(&text(
                 "gr_text",
                 &label,
@@ -711,17 +956,35 @@ fn board(d: &Design, plan: &Plan) -> String {
         }
     }
     for (i, p) in plan.holes.iter().enumerate() {
-        s.push_str(&hole(&format!("H{}", i + 1), Some(map(*p)), d));
+        s.push_str(&hole(
+            &format!("H{}", i + 1),
+            Some(map(*p)),
+            plan.hole_mm,
+            d,
+        ));
     }
-    s.push_str(&text(
-        "gr_text",
-        "USB",
-        ox + 9.0,
-        oy + h - BOARD_Y - 11.4,
-        "F.SilkS",
-        1.2,
-        &format!("{}/usb", d.slug),
-    ));
+    if plan.on_top {
+        let [x, y] = map(plan.comps[0].at);
+        s.push_str(&text(
+            "gr_text",
+            "1",
+            x,
+            y + 2.3,
+            "F.SilkS",
+            0.9,
+            &format!("{}/one", d.slug),
+        ));
+    } else {
+        s.push_str(&text(
+            "gr_text",
+            "USB",
+            ox + 9.0,
+            oy + h - BOARD_Y - 11.4,
+            "F.SilkS",
+            1.2,
+            &format!("{}/usb", d.slug),
+        ));
+    }
     let _ = write!(
         s,
         "  (gr_rect (start {ox} {oy}) (end {} {}) (stroke (width 0.1) (type default)) (fill none) (layer \"Edge.Cuts\") (uuid \"{}\"))\n)\n",
@@ -732,7 +995,22 @@ fn board(d: &Design, plan: &Plan) -> String {
     s
 }
 
-fn project(name: &str) -> String {
+/// The router thins a track that does not fit and says nothing. These rules make
+/// KiCad's check fail instead.
+fn rules(power_mm: f64) -> String {
+    let rule = |name: &str, when: &str, min: f64| {
+        format!(
+            "(rule {name}\n  (condition \"{when}\")\n  (constraint track_width (min {min:.2}mm)))\n"
+        )
+    };
+    format!(
+        "(version 1)\n{}{}",
+        rule("signal_width", "!A.hasNetclass('Power')", SIGNAL_MM - 0.01),
+        rule("power_width", "A.hasNetclass('Power')", power_mm - 0.01)
+    )
+}
+
+fn project(name: &str, power_mm: f64) -> String {
     let class = |n: &str, track: f64| {
         json!({"name": n, "clearance": 0.2, "track_width": track, "via_diameter": 0.8, "via_drill": 0.4,
                "microvia_diameter": 0.3, "microvia_drill": 0.1, "diff_pair_width": 0.2, "diff_pair_gap": 0.25})
@@ -744,7 +1022,7 @@ fn project(name: &str) -> String {
             "min_via_diameter": 0.6, "min_via_annular_width": 0.13}}},
         "meta": {"filename": format!("{name}.kicad_pro"), "version": 1},
         "net_settings": {
-            "classes": [class("Default", 0.35), class("Power", 0.9)],
+            "classes": [class("Default", SIGNAL_MM), class("Power", power_mm)],
             "meta": {"version": 3},
             "netclass_patterns": [
                 {"netclass": "Power", "pattern": "GND"},

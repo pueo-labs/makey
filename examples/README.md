@@ -7,6 +7,7 @@ Each folder holds the two files a person or agent writes: the parts list and the
 | [window-minder](window-minder/firmware/src/app.cpp) | Tells me when to open a window | No |
 | [stand-up](stand-up/firmware/src/app.cpp) | Notices I have been sitting for ages and nudges me, without being annoying | No |
 | [night-glow](night-glow/firmware/src/app.cpp) | A lamp that wakes up softly when someone walks by at night | Yes, with a small circuit board |
+| [is-it-up](is-it-up/software/app.py) | Raspberry Pi Zero 2 W. Watches your website and things at home, glows red and beeps when one stops answering | Yes |
 | [radio-ring](radio-ring/firmware/src/ring.h) | Twelve small radios that let [SeeFi](https://github.com/pueo-labs/SeeFi) show where someone is standing, without a camera | No |
 
 ```bash

@@ -137,7 +137,54 @@ def xiao_c6(date):
             "input_only": [], "strapping": [4, 5, 8, 9, 15], "led_pins": [15], "onboard_i2c": {}, "psram": False}
 
 
-EXTRAS = {"cable-50": 4399, "cable-100": 4210, "cable-200": 4401, "coin-cell": 380}
+# Raspberry Pi: outline, holes, header and ports from the official mechanical
+# drawings (datasheets.raspberrypi.com). Every model shares one 40-pin header.
+PI_HEADER = ["3V3", "5V", "SDA:2", "5V", "SCL:3", "GND", "GPIO4:4", "TX:14", "GND", "RX:15", "GPIO17:17", "GPIO18:18",
+             "GPIO27:27", "GND", "GPIO22:22", "GPIO23:23", "3V3", "GPIO24:24", "MOSI:10", "GND", "MISO:9", "GPIO25:25",
+             "SCK:11", "CE0:8", "GND", "CE1:7", "ID_SD:0", "ID_SC:1", "GPIO5:5", "GND", "GPIO6:6", "GPIO12:12", "GPIO13:13",
+             "GND", "GPIO19:19", "GPIO16:16", "GPIO26:26", "GPIO20:20", "GND", "GPIO21:21"]
+
+
+def raspberry_pi(key, pid, date, size, hole_y, ports, tall, **more):
+    pins = []
+    for i, spec in enumerate(PI_HEADER):
+        net, _, gpio = spec.partition(":")
+        role = net if net in ("3V3", "5V", "GND") else "ID" if net.startswith("ID_") else "GPIO"
+        # Pin 1 is the lower left one; odd pins are the lower row.
+        at = [round(8.37 + 2.54 * (i // 2), 3), round(hole_y + (1.27 if i % 2 else -1.27), 3)]
+        pins.append({"header": "P1", "pin": i + 1, "at": at, "net": net, "role": role, "gpio": int(gpio) if gpio else None})
+    rows = (hole_y - 2.6, hole_y + 2.6)
+    return {"id": key, "kind": "board", "does": "", "family": "pi", "product": product(pid, date), "mcu": "Raspberry Pi",
+            "size_mm": size, "holes": [[x, y, 2.7] for x in (3.5, 61.5) for y in (3.5, hole_y)], "pins": pins,
+            # Parts join at header pins 1, 3, 5 and 6 through a cable with four loose sockets.
+            "qt": [{"at": [10.9, hole_y], "side": "top"}],
+            "tall": [{"name": "header", "side": "top", "box": [7.1, rows[0], 57.9, rows[1]], "tall_mm": 8.5}] + tall,
+            "ports": [dict(zip(("name", "side", "at", "up", "cut"), p)) for p in ports],
+            "power_basis": "planning allowance, not a datasheet maximum", "strapping": [0, 1], "input_only": [], "led_pins": [], "onboard_i2c": {},
+            "geometry_basis": "outline, holes, header and port centres from the official drawing; component heights and openings are allowances to measure", **more}
+
+
+def raspberry_pis(date):
+    box = lambda name, x0, y0, x1, y1, h, side="top": {"name": name, "side": side, "box": [x0, y0, x1, y1], "tall_mm": h}
+    return [
+        raspberry_pi("pi-5", 6007, date, [85.0, 56.0], 52.5,
+            [("USB-C power", "bottom", 11.2, 1.6, [13.4, 7.6]), ("HDMI", "bottom", 32.5, 1.7, [27.5, 8.0]),
+             ("network", "right", 10.2, 6.8, [17.0, 15.0]), ("USB", "right", 38.05, 8.1, [35.5, 18.0]),
+             ("power button", "left", 18.4, 1.5, [6.0, 5.0])],
+            [box("USB-C", 6.7, -1.0, 15.7, 6.3, 3.4), box("HDMI 0", 22.5, -1.5, 29.1, 7.0, 3.6), box("HDMI 1", 35.9, -1.5, 42.5, 7.0, 3.6),
+             box("network", 66.7, 2.2, 88.0, 18.2, 13.6), box("USB A", 70.9, 22.1, 88.0, 36.1, 16.2), box("USB B", 70.9, 40.0, 88.0, 54.0, 16.2),
+             box("cooler and chips", 7.0, 8.0, 65.0, 48.5, 14.5), box("SD card", -2.6, 22.0, 15.0, 34.0, 1.8, "bottom")],
+            max_ma=2400, supply_ma=5000, rail_ma=500, hat_gap_mm=16.0, also=["cooler"]),
+        raspberry_pi("pi-zero-2w", 6008, date, [65.0, 30.0], 26.5,
+            [("mini HDMI", "bottom", 12.4, 1.7, [14.6, 9.0]), ("USB and power", "bottom", 47.7, 1.4, [24.6, 9.0])],
+            [box("mini HDMI", 6.8, -0.8, 18.0, 6.9, 3.4), box("USB", 37.6, -1.2, 45.2, 5.0, 2.8), box("USB power", 50.2, -1.2, 57.8, 5.0, 2.8),
+             box("SD card", -2.6, 11.0, 13.0, 23.0, 1.6), box("chips", 14.0, 6.9, 50.5, 22.0, 1.8)],
+            max_ma=700, supply_ma=2000, rail_ma=500, hat_gap_mm=11.0),
+    ]
+
+
+EXTRAS = {"cable-50": 4399, "cable-100": 4210, "cable-200": 4401, "coin-cell": 380, "cable-pi": 4397, "header-11": 2222, "header-16": 1979,
+          "standoff-11": 2336, "standoff-16": 2337, "cooler": 5815}
 
 
 def get(url):
@@ -277,7 +324,7 @@ def main():
             e = jobs[k].result()
             e |= {x: s[x] for x in ("pio_board", "qemu_machine", "mcu", "input_only", "strapping", "led_pins", "onboard_i2c", "wireless_ma", "psram")} | {"emulator": "qemu-esp"}
             boards.append(e)
-        boards.append(xiao_c6(a.date))
+        boards += [xiao_c6(a.date), *raspberry_pis(a.date)]
         parts = [jobs[k].result() for k in CURATED]
         extras = {k: product(v, a.date) for k, v in EXTRAS.items()}
     OUT.write_text(json.dumps({"catalog_date": a.date, "attribution": "Dimensions and nets extracted from Adafruit open hardware board files (CC BY-SA); names, prices and stock from adafruit.com.",

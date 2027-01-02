@@ -349,6 +349,13 @@ static void test_knob() {
     c_dial.down = false; run(150);
   }
   CHECK(clicks == 3 && !dial.pressed, "%d", (int)clicks);
+  // Short power dips. The second comes before the knob has been turned again.
+  int32_t before = dial.position;
+  for (int i = 0; i < 2; i++) {
+    c_dial.power_on();
+    run(500);
+    CHECK(c_dial.pull_up && !dial.pressed && dial.position == before, "dip %d", i);
+  }
   app = [] {};
 }
 

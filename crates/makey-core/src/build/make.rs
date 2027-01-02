@@ -8,7 +8,7 @@ use super::guide::{self, Cable, GuideInput, Shopping};
 use super::library::library;
 use super::render;
 use super::toolchain::{self, Run};
-use super::{BUILD_FILENAME, firmware};
+use super::{BUILD_FILENAME, firmware, software};
 use crate::cad::{self, ParsedMesh, Triangle};
 use crate::error::{MakeyError, MakeyResult};
 use serde::Serialize;
@@ -38,7 +38,7 @@ pub struct Check {
 }
 
 impl Check {
-    fn new(id: &'static str, status: Status, summary: impl Into<String>) -> Self {
+    pub(super) fn new(id: &'static str, status: Status, summary: impl Into<String>) -> Self {
         Self {
             id,
             status,
@@ -46,7 +46,7 @@ impl Check {
             details: vec![],
         }
     }
-    fn with(mut self, details: Vec<String>) -> Self {
+    pub(super) fn with(mut self, details: Vec<String>) -> Self {
         self.details = details;
         self
     }
@@ -280,9 +280,21 @@ fn fresh_build_dir(root: &Path, file: &BuildFile, opts: Options) -> MakeyResult<
     Ok(dir)
 }
 
+/// The file that holds what the device does.
+pub(super) fn your_code(d: &Design) -> &'static str {
+    if d.board.is_pi() {
+        "software/app.py"
+    } else {
+        "firmware/src/app.cpp"
+    }
+}
+
 /// Writes the generated sources. `app.cpp` belongs to the person: it is only
 /// replaced while it is still exactly the starter Makey wrote.
 fn write_sources(d: &Design, root: &Path) -> MakeyResult<()> {
+    if d.board.is_pi() {
+        return software::write_sources(d, root);
+    }
     let fw = firmware::generate(d);
     let dir = root.join("firmware");
     write(&dir.join("platformio.ini"), fw.platformio_ini.as_bytes())?;
@@ -303,7 +315,7 @@ fn write_sources(d: &Design, root: &Path) -> MakeyResult<()> {
     Ok(())
 }
 
-fn failed(r: &Run, what: &str) -> Vec<String> {
+pub(super) fn failed(r: &Run, what: &str) -> Vec<String> {
     let mut v = vec![if r.timed_out {
         format!("{what} took too long and was stopped")
     } else {
@@ -324,7 +336,7 @@ fn shorten(mut v: Vec<String>) -> Vec<String> {
     v
 }
 
-fn no_tool(id: &'static str, what: &str, tool: &str) -> Check {
+pub(super) fn no_tool(id: &'static str, what: &str, tool: &str) -> Check {
     Check::new(
         id,
         Status::Skipped,
@@ -375,7 +387,7 @@ fn make_case(d: &Design, l: &Layout, dir: &Path) -> MakeyResult<CaseResult> {
         .collect();
     out.checks.push(if findings.is_empty() {
         Check::new("case_fit", Status::Pass, format!(
-            "The exported case is watertight, opens, and has room, posts and screw holes for: {}. A USB-C plug reaches the socket and nothing covers an opening.",
+            "The exported case is watertight, opens, and has room, posts and screw holes for: {}. Plugs reach every socket and nothing covers an opening.",
             clear.join(", ")
         ))
     } else {
@@ -493,10 +505,10 @@ fn make_case(d: &Design, l: &Layout, dir: &Path) -> MakeyResult<CaseResult> {
 }
 
 #[derive(Default)]
-struct FirmwareResult {
-    checks: Vec<Check>,
+pub struct FirmwareResult {
+    pub checks: Vec<Check>,
     /// Name, PNG
-    screens: Vec<(String, Vec<u8>)>,
+    pub screens: Vec<(String, Vec<u8>)>,
 }
 
 /// Lays out every file as it sits in flash. `metadata` is PlatformIO's own list
@@ -996,6 +1008,11 @@ fn make_carrier(d: &Design, dir: &Path) -> MakeyResult<Vec<Check>> {
     }
     let fab = dir.join("gerbers");
     fs::create_dir_all(&fab)?;
+    // A picture shaped like the board. KiCad draws the board 0.965 x zoom x the
+    // picture's height wide, whatever its size (measured).
+    let tall = 1260.0 * plan.size[1] / plan.size[0] + 90.0;
+    let picture_height = format!("{tall:.0}");
+    let picture_zoom = format!("{:.3}", 1260.0 / (0.965 * tall));
     let steps: [&[&str]; 4] = [
         &[
             "pcb",
@@ -1025,9 +1042,9 @@ fn make_carrier(d: &Design, dir: &Path) -> MakeyResult<Vec<Check>> {
             "--width",
             "1400",
             "--zoom",
-            "1.35",
+            &picture_zoom,
             "--height",
-            "800",
+            &picture_height,
             pcb,
         ],
         &[
@@ -1158,8 +1175,12 @@ pub fn make(root: &Path, opts: Options) -> MakeyResult<Report> {
                     ..Default::default()
                 });
             }
-            let r = make_firmware(&d, &root, &build);
-            done("firmware");
+            let r = if d.board.is_pi() {
+                software::make_software(&d, &root, &build)
+            } else {
+                make_firmware(&d, &root, &build)
+            };
+            done("program");
             r
         });
         let p = s.spawn(|| match (d.carrier, opts.skip_carrier) {
@@ -1201,7 +1222,7 @@ pub fn make(root: &Path, opts: Options) -> MakeyResult<Report> {
     let mut files = BTreeMap::from([
         ("guide", "build/guide.html".to_string()),
         ("report", "build/report.json".to_string()),
-        ("your_code", "firmware/src/app.cpp".to_string()),
+        ("your_code", your_code(&d).to_string()),
     ]);
     let tris: Option<(&[Triangle], &[Triangle])> = case_r
         .meshes

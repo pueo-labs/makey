@@ -9,12 +9,9 @@ failed=0
 [ $# -gt 0 ] || set -- $(cd "$here/examples" && ls -d */ | tr -d /)
 for name in "$@"; do
   dir="$here/examples/$name"
-  mkdir -p "$work/$name/firmware/src"
-  cp "$dir/makey.build.json" "$work/$name/"
+  mkdir -p "$work/$name"
   # Only files that belong to the example, not generated leftovers.
-  git -C "$here" ls-files -co --exclude-standard "$dir/firmware/src" | while read -r f; do
-    cp "$here/$f" "$work/$name/firmware/src/"
-  done
+  (cd "$dir" && git ls-files -co --exclude-standard | xargs cp --parents -t "$work/$name")
   echo "== $name"
   "$makey" --project-root "$work/$name" make || failed=1
   [ -z "${KEEP:-}" ] || cp -r "$work/$name" "$KEEP/"

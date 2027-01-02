@@ -1,6 +1,6 @@
 ---
 name: makey
-description: Turns an idea for a small electronic device into things a person can make, such as a printable case, tested ESP32 firmware, wiring or a circuit board, a shopping list and a build guide, each checked by real CAD, compiler, emulator, slicer and KiCad. Use when someone wants to build a gadget, sensor, display, desk toy, controller, alarm or lamp, asks for an enclosure or firmware for one, or works with makey.build.json or makey.project.json.
+description: Turns an idea for a small electronic device into things a person can make, such as a printable case, tested ESP32 firmware or Raspberry Pi software, wiring or a circuit board, a shopping list and a build guide, each checked by real CAD, compiler, emulator, slicer and KiCad. Use when someone wants to build a gadget, sensor, display, desk toy, controller, alarm or lamp, asks for an enclosure or firmware for one, or works with makey.build.json or makey.project.json.
 ---
 
 # Makey
@@ -10,7 +10,7 @@ Makey turns a short list of parts into a case, firmware, wiring and guide, then 
 ## Build an idea
 
 1. **Settle what it does.** Say back in one sentence what it senses, shows and lets someone control. Ask only if a missing answer changes the parts.
-2. **Pick parts:** `makey parts [words]`. Use the fewest that do the job. Prefer parts joined by a cable over ones that need soldering, and parts in stock.
+2. **Pick parts:** `makey parts [words]`. Use the fewest that do the job. Prefer parts joined by a cable over ones that need soldering, and parts in stock. Use an ESP32 unless the idea needs Linux, such as a camera, big libraries or heavy network work: a Raspberry Pi costs more, draws more and boots slowly.
 3. **Start in an empty folder:**
    ```bash
    makey new "Window Minder" --idea "Tells me when to open a window" --with screen=oled-1.3 --with air=co2 --with dial=knob
@@ -18,7 +18,7 @@ Makey turns a short list of parts into a case, firmware, wiring and guide, then 
    ```
    Show the person the parts, cost and notes before going further. To change the design, edit `makey.build.json` (see [references/build-file.md](references/build-file.md)).
 4. **Build:** `makey make`. The first firmware build takes several minutes.
-5. **Write the behaviour** in `firmware/src/app.cpp`. The starter only shows readings. Add `app_simulate()` to act out a typical day, so every screen and alert is exercised and pictured. Read `firmware/src/parts.h` for what each part offers. Use [references/app-code.md](references/app-code.md) for patterns and limits.
+5. **Write the behaviour** in `firmware/src/app.cpp`, or `software/app.py` on a Raspberry Pi. The starter only shows readings. Add `app_simulate()` to act out a typical day, so every screen and alert is exercised and pictured. Read `firmware/src/parts.h` for what each part offers. Use [references/app-code.md](references/app-code.md) for patterns and limits. The Python side has the same parts, fields and test story; what differs is in [references/raspberry-pi.md](references/raspberry-pi.md).
 6. **Check again:** `makey make --skip-case --skip-carrier` while working on code. At the end add `how_to_use` to `makey.build.json` and run a full `makey make`.
 7. **Look at the results.** Open `build/preview.png` and `build/firmware/screen-*.png` as images. Passing checks do not tell you that text is cut off or a layout is ugly.
 8. **Hand over** `build/guide.html`. It holds the shopping list, 3D view, print settings, wiring and assembly steps.

@@ -10,6 +10,7 @@ pub mod guide;
 pub mod library;
 pub mod make;
 pub mod render;
+pub mod software;
 pub mod toolchain;
 pub mod tools;
 

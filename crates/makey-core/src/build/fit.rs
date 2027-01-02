@@ -2,7 +2,7 @@
 //! geometry code that produced them. A part fits only if nothing in the mesh
 //! touches its envelope, it can be lowered into place, and its screws have
 //! plastic to bite.
-use super::case::{Envelope, Home, LID_MM, Layout, LidHole, USB_PLUG};
+use super::case::{Envelope, Home, LID_MM, Layout, LidHole};
 use crate::cad::corridor::Corridor;
 use crate::cad::{ParsedMesh, Triangle};
 
@@ -226,12 +226,19 @@ pub fn check(l: &Layout, base: &ParsedMesh, lid: &ParsedMesh, printer: [f64; 3])
         }
     }
 
-    let usb = Corridor::port("front_x_min", l.outer, l.wall, l.usb, USB_PLUG);
-    if base.triangles.iter().any(|t| usb.intersects(t)) {
-        add(
-            "USB_BLOCKED",
-            "a USB-C plug cannot pass through the wall".into(),
-        );
+    for p in &l.ports {
+        let face = match p.side.as_str() {
+            "left" => "front_x_min",
+            "right" => "back_x_max",
+            _ => "left_y_min",
+        };
+        let way = Corridor::port(face, l.outer, l.wall, p.at, p.plug);
+        if base.triangles.iter().any(|t| way.intersects(t)) {
+            add(
+                "USB_BLOCKED",
+                format!("a {} plug cannot pass through the wall", p.name),
+            );
+        }
     }
     for hole in &l.lid_holes {
         let (owner, c) = match hole {

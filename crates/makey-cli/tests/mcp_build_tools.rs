@@ -116,7 +116,7 @@ fn an_idea_can_be_planned_saved_and_built_over_mcp() {
     assert!(!root.join("makey.build.json").exists());
 
     // Code can only be written after a project exists.
-    let early = s.call("makey_code", json!({"app_cpp": "void app_loop() {}"}));
+    let early = s.call("makey_code", json!({"program": "void app_loop() {}"}));
     assert_eq!(early["isError"], true);
 
     let saved = s.call("makey_design", json!({"build": sample(), "save": true}));
@@ -167,7 +167,7 @@ fn an_idea_can_be_planned_saved_and_built_over_mcp() {
     );
 
     let mine = "#include \"parts.h\"\nvoid app_setup() {}\nvoid app_loop() {}\n";
-    let wrote = s.call("makey_code", json!({"app_cpp": mine}));
+    let wrote = s.call("makey_code", json!({"program": mine}));
     assert_eq!(wrote["isError"], false, "{wrote}");
     s.call("makey_make", json!({"only": ["firmware"]}));
     let kept = std::fs::read_to_string(root.join("firmware/src/app.cpp")).unwrap();
