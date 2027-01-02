@@ -11,7 +11,7 @@ class HapticPart(Part):
 
     def __init__(self, address):
         self.address = address
-        self._poll = Every(2000)
+        self._poll = Every(500)
         super().__init__()
 
     def begin(self):
@@ -20,7 +20,8 @@ class HapticPart(Part):
         self._chip = DRV2605(i2c(), self.address)
 
     def read(self):
-        self._chip._read_u8(0x00)  # its status, to see that it is still there
+        if self._chip.mode != 0:  # after a power dip it is in another mode
+            raise RuntimeError("it restarted")
 
     def play(self, effect):
         effect = max(1, min(123, int(effect)))

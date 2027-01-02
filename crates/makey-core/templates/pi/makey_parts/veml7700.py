@@ -21,6 +21,8 @@ class LightPart(Part):
         self._chip = VEML7700(i2c(), self.address)
 
     def read(self):
+        if self._chip.light_shutdown:  # after a power dip it is switched off
+            raise RuntimeError("it restarted")
         self.lux = self._chip.lux
 
     def simulate(self):

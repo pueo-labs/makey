@@ -348,6 +348,40 @@ fn header_nets(plan: &carrier::Plan) -> Vec<(u32, [f64; 2], String)> {
 }
 
 #[test]
+fn each_raspberry_pi_gets_its_own_pins_and_parts() {
+    let list = [
+        ("glow", "leds", Some(8)),
+        ("go", "button", None),
+        ("who", "presence", None),
+        ("beep", "buzzer", None),
+    ];
+    for board in ["pi-5", "pi-zero-2w"] {
+        let mut d = design(board, &list).unwrap();
+        let mut pins: Vec<u32> = d
+            .parts
+            .iter()
+            .flat_map(|p| p.wires.values().map(|w| w.pin))
+            .collect();
+        let all = pins.len();
+        pins.sort_unstable();
+        pins.dedup();
+        assert_eq!(pins.len(), all, "one socket fits on a pin");
+        assert!(!pins.contains(&6), "the plug-in cable's ground");
+
+        let l = case::layout(&d).unwrap();
+        let cables = guide::cables(&l).unwrap();
+        d.copies = 3;
+        let s = guide::shopping(&d, &l, &cables);
+        let count = |word: &str| -> u32 {
+            let found = s.items.iter().filter(|i| i.item.contains(word));
+            found.map(|i| i.quantity).sum()
+        };
+        assert_eq!(count("Header") - count("with Header"), 3);
+        assert_eq!(count("Standoffs"), 6, "sold in pairs, four to a device");
+    }
+}
+
+#[test]
 fn raspberry_pi_header_boards_match_the_raspberry_pi() {
     let parts = &library().parts;
     let mut seed = 0x1234_5678_u64;

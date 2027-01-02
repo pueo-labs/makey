@@ -210,6 +210,7 @@ struct Seesaw : Chip {
     if (n >= 2) at = d[0] << 8 | d[1];
     if (n == 3 && at == 0x007F) { power_on(); reset_ms = millis(); }
     if (n == 6 && at == 0x010B) pull_up = true;
+    if (n == 6 && at == 0x1130) count = (int32_t)((uint32_t)d[2] << 24 | d[3] << 16 | d[4] << 8 | d[5]);
     return true;
   }
   bool read(uint8_t *d, size_t n) override {

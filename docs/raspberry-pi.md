@@ -110,7 +110,8 @@ Your program runs on your computer here, so Makey limits it: no network, no
 reading outside `software/` and the system's own files, and none of your
 environment variables. This needs Linux 5.13 or later with Landlock. Where that
 is missing, the program runs with your own rights and the report says so. It
-guards against mistakes and prying. It is not built to hold a determined
+guards against mistakes and prying, though it can still see whether a file exists and
+how big it is. It is not built to hold a determined
 attacker, so read a program from someone else before you run it.
 
 This needs `scripts/setup-tools.sh pi` once. After that it works offline.

@@ -750,7 +750,8 @@ pub fn make_software(d: &Design, root: &Path, build: &Path) -> MakeyResult<Firmw
     if r.output.contains("PermissionError") {
         problems.push("The test run has no network and sees only the software folder. Expect that with `if not SIMULATED:` or try/except OSError.".into());
     }
-    let confined = r.output.contains("MAKEY CONFINED yes");
+    // Only the first line: the program itself could print this later.
+    let confined = r.output.lines().next() == Some("MAKEY CONFINED yes");
     out.checks.push(if problems.is_empty() {
         Check::new(
             "firmware_boot",

@@ -5,7 +5,7 @@
 
 The program belongs to a person, or to whoever they got it from, so this first
 gives up most of its rights: no network, no reading outside the program and the
-system's own files, no writing outside SCRATCH.
+system's own files, no writing or changing anything outside SCRATCH.
 """
 import ast
 import ctypes
@@ -20,18 +20,28 @@ import sys
 LIBC = ctypes.CDLL(None, use_errno=True)
 
 
+# socket, io_uring_setup (which can go round the others), and what Landlock leaves
+# open: changing the rights, owner, dates and labels of any file you own.
+REFUSED = {
+    "x86_64": (0xC000003E, [41, 90, 91, 92, 93, 94, 132, 188, 189, 190, 197, 198, 199, 235, 260, 261, 268, 280]),
+    "aarch64": (0xC00000B7, [198, 5, 6, 7, 14, 15, 16, 52, 53, 54, 55, 88]),
+}
+REFUSED_ON_BOTH = [425, 452, 463, 466, 469]
+
+
 def no_sockets():
-    """A seccomp filter that refuses socket(), and io_uring, which can go round it."""
-    arch, socket = {"x86_64": (0xC000003E, 41), "aarch64": (0xC00000B7, 198)}[platform.machine()]
+    """A seccomp filter that refuses network sockets and changes to file details."""
+    arch, calls = REFUSED[platform.machine()]
+    calls = calls + REFUSED_ON_BOTH
     load, equal, above, ret = 0x20, 0x15, 0x35, 0x06
     deny, allow = 0x00050000 | 13, 0x7FFF0000
+    n = len(calls)
     steps = [
         (load, 0, 0, 4),
-        (equal, 0, 5, arch),
+        (equal, 0, n + 3, arch),
         (load, 0, 0, 0),
-        (above, 3, 0, 0x40000000),
-        (equal, 2, 0, socket),
-        (equal, 1, 0, 425),
+        (above, n + 1, 0, 0x40000000),
+        *((equal, n - i, 0, call) for i, call in enumerate(calls)),
         (ret, 0, 0, allow),
         (ret, 0, 0, deny),
     ]

@@ -17,7 +17,7 @@ import runpy
 import sys
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 HERE = pathlib.Path(__file__).resolve().parent
 TEMPLATES = HERE.parent / "crates/makey-core/templates/pi"
@@ -62,7 +62,8 @@ def i2c_cases():
     from makey_parts import scd4x, seesaw_encoder, sht4x, ssd1306, veml7700, vl53l1x
 
     g = 9.80665
-    kept = datetime(2030, 1, 2, 3, 4, 5)
+    kept = datetime(2030, 1, 2, 3, 4, 5)  # the chip keeps UTC
+    local = kept.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
     return [
         ("scd4x", scd4x.Co2Part, 0x62, lambda: fakes.SCD4x(812, 22.5, 45),
          lambda p: p.co2_ppm == 812 and near(p.temperature_c, 22.5) and near(p.humidity_pct, 45),
@@ -84,7 +85,7 @@ def i2c_cases():
         ("lis3dh", lis3dh.TiltPart, 0x19, lambda: fakes.LIS3DH((0, 0.5, 1)),
          lambda p: near(p.ay, g / 2, 0.03) and near(p.az, g, 0.03), lambda p: p.az == 0),
         ("ds3231", ds3231.ClockPart, 0x68, lambda: fakes.DS3231(kept),
-         lambda p: p.now == kept, lambda p: abs(p.now - datetime.now()) < timedelta(seconds=5)),
+         lambda p: p.now == local, lambda p: abs(p.now - datetime.now()) < timedelta(seconds=5)),
         ("drv2605", drv2605.HapticPart, 0x5A, fakes.DRV2605, lambda p: True, lambda p: True),
         ("seesaw_encoder", seesaw_encoder.KnobPart, 0x37, fakes.Seesaw,
          lambda p: p.turned == 0 and not p.pressed, lambda p: not p.pressed),
@@ -231,6 +232,21 @@ def check_behaviour():
     clock.tick()
     clock.read()
     check("internet time corrects a wrong clock", abs(clock.now - datetime.now()) < timedelta(seconds=3), clock.now)
+    bus.chips[0x68] = fakes.DS3231(datetime(2030, 1, 2, 3, 4, 5))
+    clock._check.last = None
+    clock.read()
+    clock.read()
+    check("and does so again later", abs(clock.now - datetime.now()) < timedelta(seconds=3), clock.now)
+    zone = os.environ.get("TZ")
+    shown = []
+    for name in ("UTC0", "XYZ-2"):
+        os.environ["TZ"] = name
+        time.tzset()
+        clock._read_time()
+        shown.append(clock.now)
+    check("summer time moves the clock at once", timedelta(hours=1.9) < shown[1] - shown[0] < timedelta(hours=2.1), shown)
+    os.environ.pop("TZ") if zone is None else os.environ.update(TZ=zone)
+    time.tzset()
 
     for name, part, seconds in (("co2", scd4x.Co2Part(0x62), 30), ("uv", ltr390.UvPart(0x53), 5)):
         bus.chips[0x62], bus.chips[0x53] = fakes.SCD4x(700, 20, 40), fakes.LTR390(5)
@@ -271,6 +287,43 @@ def check_behaviour():
     screen.stop()
     check("the screen goes dark at the end", not chip.on)
     print("ok   behaviour over time" if not failed else "     behaviour done")
+
+
+def check_restarts():
+    """A power dip too short to notice: the chip answers, but forgot its setup."""
+    bus = fakes.FakeSMBus
+    fakes.install()
+    for name, make, address, chip, right, _ in i2c_cases():
+        if name == "ds3231":
+            continue  # its battery keeps it going
+        bus.chips = {address: chip()}
+        part = make(address)
+        quietly(part.start, name)
+        quietly(until, part, lambda: right(part))
+        if name == "seesaw_encoder":
+            bus.chips[address].count -= 3
+            until(part, lambda: part.position == 3, 1)
+        if name == "ssd1306":
+            use(part)
+        new = bus.chips[address] = chip()
+        quietly(until, part, lambda: False, 0.1)
+
+        def well():
+            if name == "ssd1306":
+                if not new.on or new.flipped != {0xA1, 0xC8} or new.set.get(0x8D) != [0x14]:
+                    return False
+                return all(new.lit(x, y) == bool(part.image.getpixel((x, y))) for x in range(0, 128, 3) for y in range(64))
+            if name == "drv2605":
+                return new.r[1] == 0 and new.r[3] == 1
+            if name == "apds9960":
+                return new.r[0x80] & 0x45 == 0x45
+            if name == "seesaw_encoder":
+                return new.pulled_up and part.position == 3 and not part.pressed
+            return right(part)
+
+        quietly(until, part, lambda: part.ok and well(), 9)
+        check(f"{name} works again after it restarted", part.ok and well(), vars(part))
+    print("ok   restarted chips" if not failed else "     restarts done")
 
 
 def check_spi():
@@ -429,6 +482,7 @@ if __name__ == "__main__":
         for can_ask in (True, False):
             check_i2c(can_ask)
         check_behaviour()
+        check_restarts()
         check_spi()
         check_gpio()
     elif mode == "program":

@@ -2,6 +2,7 @@
 from .common import Every, Part, i2c, millis
 
 LEVEL, FIFO = 0xAE, 0xFC  # how many gesture readings are waiting, and where
+ENABLE, ON = 0x80, 0x45  # power, proximity and gestures
 
 
 class GesturePart(Part):
@@ -43,7 +44,10 @@ class GesturePart(Part):
                     self._first = self._first or frame
                     self._last = frame
             self._seen = millis()
-        elif self._first and millis() - self._seen > 60:
+            return
+        if self._chip._read8(ENABLE) & ON != ON:  # after a power dip it is switched off
+            raise RuntimeError("it restarted")
+        if self._first and millis() - self._seen > 60:
             self.swipe = direction(self._first, self._last)
             self._first = self._last = None
 

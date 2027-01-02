@@ -10,6 +10,13 @@ WIDTH, HEIGHT = 128, 64
 _FLIP = bytes(int(f"{b:08b}"[::-1], 2) for b in range(256))
 
 
+# What the library sends at the start, without the "off" that would make it flicker.
+SETUP = bytes(
+    (0x00, 0x20, 0x00, 0x40, 0xA1, 0xA8, 63, 0xC8, 0xD3, 0, 0xDA, 0x12, 0xD5, 0x80, 0xD9, 0xF1)
+    + (0xDB, 0x30, 0x81, 0xFF, 0xA4, 0xA6, 0xAD, 0x30, 0x8D, 0x14, 0xAF)
+)
+
+
 class ScreenPart(Part):
     """A 128x64 screen, 1 is lit and 0 is dark. Nothing changes until show().
 
@@ -26,7 +33,8 @@ class ScreenPart(Part):
         self.canvas.fontmode = "1"
         self._shown = None  # what the real screen holds, as 8 rows of 128 bytes
         self._want = [bytes(WIDTH)] * 8
-        self._poll = Every(2000)
+        self._poll = Every(500)
+        self._again = 0
         self._print = Every(1000)
         super().__init__()
 
@@ -80,7 +88,13 @@ class ScreenPart(Part):
         self._send()
 
     def read(self):
-        self._chip.write_cmd(0xE3)  # "do nothing", to see that it is still there
+        # A screen that lost power for a moment answers, but is dark, and it cannot be
+        # asked. So set it up again each time, and repeat the picture a row at a time.
+        with self._chip.i2c_device as chip:
+            chip.write(SETUP)
+        self._shown[self._again] = None
+        self._send()
+        self._again = (self._again + 1) % 8
 
     def simulate(self):
         pass

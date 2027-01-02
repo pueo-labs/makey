@@ -124,9 +124,9 @@ pub fn shopping(d: &Design, l: &Layout, cables: &[Cable]) -> Shopping {
     }
     if pi && d.carrier {
         let gap = d.board.hat_gap_mm;
-        extra(&format!("header-{gap:.0}"), 1);
+        extra(&format!("header-{gap:.0}"), copies);
         // Sold in pairs.
-        extra(&format!("standoff-{gap:.0}"), 2);
+        extra(&format!("standoff-{gap:.0}"), 2 * copies);
     }
     for c in cables {
         if let Some(p) = lib
@@ -175,6 +175,10 @@ pub fn shopping(d: &Design, l: &Layout, cables: &[Cable]) -> Shopping {
         plain(1, "USB-C data cable and a 5 V USB supply");
     }
     if pi && d.carrier {
+        plain(
+            1,
+            "breadboard and female-to-male jumper wires, to test before ordering a board",
+        );
         plain(
             4,
             "M2.5 x 6 mm machine screw, for the top of the stand-offs",
@@ -348,7 +352,11 @@ fn load_esp(b: &mut String, d: &Design) {
 
 /// Step 3 for a Raspberry Pi: copy the program over and install it.
 fn load_pi(b: &mut String, d: &Design) {
-    b.push_str("<p>Write 64-bit Raspberry Pi OS (Trixie) to the memory card with Raspberry Pi Imager. In its settings choose a user name and password, your Wi-Fi, and turn on SSH. Put the card in and connect the power supply.</p>");
+    b.push_str("<p>Write 64-bit Raspberry Pi OS (Trixie) to the memory card with Raspberry Pi Imager. In its settings choose a user name and password, your Wi-Fi, and turn on SSH.");
+    if d.board.id == "pi-zero-2w" {
+        b.push_str(" This Pi only knows 2.4 GHz Wi-Fi, so choose a network that has it.");
+    }
+    b.push_str(" Put the card in and connect the power supply.</p>");
     b.push_str("<p>Then, on your computer, in this project's folder. Use your own user name, and the Pi's name if you changed it:</p><pre>scp -r software pi@raspberrypi.local:\nssh pi@raspberrypi.local\nbash software/install.sh</pre>");
     let _ = write!(
         b,
@@ -467,16 +475,27 @@ pub fn html(g: &GuideInput) -> String {
             "<p>Join the parts with STEMMA QT cables. Either socket on a part works.</p><div class=\"scroll\">{}</div>",
             cable_svg(g.cables)
         );
-        if pi && !d.carrier {
+        if pi {
             b.push_str("<p>The cable with four loose sockets pushes onto the 40-pin header. Pin 1 is the corner pin nearest the memory card, and the odd pins are the inner row. With the power off:</p><div class=\"scroll\"><table><tr><th>Wire</th><th>Header pin</th></tr><tr><td>red, 3.3 V</td><td>1</td></tr><tr><td>blue, SDA</td><td>3</td></tr><tr><td>yellow, SCL</td><td>5</td></tr><tr><td>black, ground</td><td>6</td></tr></table></div><p>Check red twice. On pin 2 it would put 5 V into 3.3 V parts.</p>");
-        } else if pi {
-            b.push_str("<p>The cable with four loose sockets pushes onto the connector marked <code>cable parts</code>: red to 3V, black to GND, blue to SDA, yellow to SCL.</p>");
+        }
+        if pi && d.carrier {
+            b.push_str("<p>Once your own board is on the Pi, the same cable goes on the connector marked <code>cable parts</code> instead: red to 3V, black to GND, blue to SDA, yellow to SCL.</p>");
         }
     }
     let wired: Vec<_> = d.parts.iter().filter(|p| !p.wires.is_empty()).collect();
     if !wired.is_empty() {
+        if d.carrier {
+            b.push_str("<p><strong>Before paying for a board:</strong> join the parts on a breadboard and run the program. ");
+            if pi {
+                b.push_str("With the power off, run jumper wires from the header pin numbers in the table below. Count from pin 1, the corner pin nearest the memory card; the odd pins are the inner row. Check the 5V wires twice: 5 V on any other pin can destroy the Pi. ");
+            }
+            if wired.iter().any(|p| p.part.driver == "neopixel") {
+                b.push_str("The LEDs need two small parts from the list here too: the diode in their 5V wire, with its band towards the LEDs, and the 330 ohm resistor in their SIG wire. ");
+            }
+            b.push_str("Ask someone who makes boards to look at <code>build/carrier/schematic.pdf</code> if you can, and order the smallest quantity.</p>");
+        }
         b.push_str(if d.carrier && pi {
-            "<p>Solder the board: the header goes underneath, everything else on top, lowest parts first. Hold it on the Raspberry Pi with the four stand-offs. Wire these parts to the labelled connectors:</p>"
+            "<p>Solder the board: the header goes underneath, everything else on top, lowest parts first. Trim the wire ends underneath short, so that they cannot touch the Pi or its cooler. Hold it on the Raspberry Pi with the four stand-offs. Wire these parts to the labelled connectors:</p>"
         } else if d.carrier {
             "<p>Solder the carrier board first, lowest parts first, then plug in the controller with its USB socket over the word USB. Wire these parts to the labelled connectors:</p>"
         } else if pi {
@@ -484,9 +503,6 @@ pub fn html(g: &GuideInput) -> String {
         } else {
             "<p>Solder these wires to the controller:</p>"
         });
-        if d.carrier {
-            b.push_str("<p><strong>Before paying for a board:</strong> join the parts on a breadboard and run the program. Ask someone who makes boards to look at <code>build/carrier/schematic.pdf</code> if you can, and order the smallest quantity.</p>");
-        }
         if let Some(png) = g.carrier_picture {
             let _ = write!(
                 b,
@@ -500,7 +516,14 @@ pub fn html(g: &GuideInput) -> String {
         for p in &wired {
             for pin in p.part.wired.iter().flat_map(|w| &w.pins) {
                 let w = &p.wires[pin];
-                let to = if d.carrier && pin != "SIG" {
+                let to = if d.carrier && pi {
+                    format!(
+                        "connector {}, {pin} (header pin {}, {})",
+                        carrier::board_label(&p.id),
+                        w.pin,
+                        w.net
+                    )
+                } else if d.carrier && pin != "SIG" {
                     format!("connector {}, {pin}", carrier::board_label(&p.id))
                 } else if d.carrier {
                     format!(
@@ -522,6 +545,16 @@ pub fn html(g: &GuideInput) -> String {
             }
         }
         b.push_str("</table></div>");
+        let mut pins: Vec<u32> = wired
+            .iter()
+            .flat_map(|p| p.wires.values().map(|w| w.pin))
+            .collect();
+        let all = pins.len();
+        pins.sort_unstable();
+        pins.dedup();
+        if pi && pins.len() < all {
+            b.push_str("<p>Where two wires go to the same header pin, join them first and run one wire to the pin.</p>");
+        }
         if wired
             .iter()
             .any(|p| matches!(p.part.driver.as_str(), "button" | "buzzer"))

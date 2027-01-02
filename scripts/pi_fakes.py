@@ -272,6 +272,8 @@ class Seesaw:
             pins = struct.unpack(">I", value)[0]
             if where == b"\x01\x0b":
                 self.pulled_up |= pins
+            elif where == b"\x11\x30":  # set the count
+                self.offset = self.count - struct.unpack(">i", value)[0]
             elif where not in (b"\x01\x03", b"\x01\x05"):
                 nack()
         self.asked, self.asked_at = where, time.monotonic()

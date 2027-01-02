@@ -500,7 +500,24 @@ fn assign_addresses(board: &Part, placed: &mut [Placed]) -> MakeyResult<()> {
 }
 
 fn assign_pins(board: &Part, placed: &mut [Placed]) -> MakeyResult<()> {
-    let role = |r: &str| board.pins.iter().find(|p| p.role == r).cloned();
+    // On a Raspberry Pi each wire gets a pin of its own while there are enough, since
+    // only one socket fits on a pin. Ground pin 6 is left for the plug-in cable.
+    let mut given: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut role = |r: &'static str| {
+        let all: Vec<&HeaderPin> = board
+            .pins
+            .iter()
+            .filter(|p| p.role == r && !(board.is_pi() && r == "GND" && p.pin == 6))
+            .collect();
+        let n = given.entry(r).or_default();
+        let pin = all.get(if board.is_pi() {
+            *n % all.len().max(1)
+        } else {
+            0
+        });
+        *n += 1;
+        pin.map(|p| (*p).clone())
+    };
     // SPI and UART pins last so they stay free for later additions.
     let late = [
         "MISO", "MOSI", "SCK", "TX", "RX", "TX/IO8", "RX/IO7", "A5_IO4", "CE0", "CE1",

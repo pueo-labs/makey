@@ -10,6 +10,7 @@ WATCH = [
 ]
 EVERY_S = 30  # between checks of the same address
 TRIES = 3     # this many failures in a row mean it is down
+START_S = 60  # the Wi-Fi may need this long after power-on, so failures wait
 
 import socket
 import threading
@@ -35,15 +36,19 @@ def answers(address):
             ask = urllib.request.Request(address, headers={"User-Agent": "is-it-up"})
             urllib.request.urlopen(ask, timeout=8).close()
         return True
-    except (OSError, ValueError):  # refused, too slow, an error page, a mistyped address
+    except Exception:  # refused, too slow, an error page, a garbled reply, a mistyped address
         return False
 
 
 def watch(i):
     """Runs beside the main loop, because a dead address takes seconds to fail."""
     while True:
-        misses[i] = 0 if answers(WATCH[i][1]) else (misses[i] or 0) + 1
-        time.sleep(EVERY_S if misses[i] in (0, TRIES) or misses[i] > TRIES else 5)
+        if answers(WATCH[i][1]):
+            misses[i] = 0
+        elif misses[i] is not None or millis() > START_S * 1000:
+            misses[i] = (misses[i] or 0) + 1
+        n = misses[i]
+        time.sleep(EVERY_S if n == 0 or n is not None and n >= TRIES else 5)
 
 
 def app_setup():

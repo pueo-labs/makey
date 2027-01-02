@@ -434,6 +434,14 @@ fn a_program_that_stops_hangs_or_pries_fails_the_test_run() {
         pry.contains("PermissionError") && !pry.contains("hunter2"),
         "{pry}"
     );
+    for change in [
+        "os.chmod({}, 0o777)",
+        "os.utime({}, (1, 1))",
+        "os.setxattr({}, 'user.a', b'b')",
+    ] {
+        let change = change.replace("{}", &format!("{secret:?}"));
+        assert!(fail(&change).contains("PermissionError"), "{change}");
+    }
     assert!(fail("open('app.py', 'a')").contains("PermissionError"));
     assert!(fail("socket.create_connection(('127.0.0.1', 9))").contains("no network"));
 }
