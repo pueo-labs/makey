@@ -7,3 +7,6 @@ parts.h
 hardware.h
 hardware.cpp
 firmware/.gitignore
+software/*
+!software/app.py
+!software/my-requirements.txt

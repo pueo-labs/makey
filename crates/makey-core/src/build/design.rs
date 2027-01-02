@@ -275,10 +275,8 @@ pub fn resolve(lib: &Library, b: &BuildFile) -> MakeyResult<Design> {
     if !(1..=50).contains(&b.copies) {
         return Err(bad("copies must be 1 to 50"));
     }
-    if b.copies > 1 && b.board.starts_with("pi-") {
-        return Err(bad(
-            "copies works on ESP32 boards only; a Raspberry Pi can be told its own name instead",
-        ));
+    if b.board.starts_with("pi-") {
+        super::software::check_names(&b.parts)?;
     }
     if !(1.6..=5.0).contains(&b.case.wall_mm) {
         return Err(bad("case.wall_mm must be between 1.6 and 5.0"));

@@ -136,7 +136,8 @@ Nobody has checked:
 
 - anything on a real Pi, with real parts and real wires
 - the real pins: `lgpio` loads, but has not switched a pin here
-- the LED signal on a real strip. The Pi sends 3.3 V and many strips want more
+- the LED signal on a real strip. The Pi sends 3.3 V, so the board lowers the LED
+  supply to about 4.3 V to match. With your own wiring, add that diode
 - the knob on a Zero 2 W. Its chip sometimes asks the Pi to wait, and the Zero's
   I2C hardware has a known fault with that. If the knob comes and goes, this is
   the first thing to suspect

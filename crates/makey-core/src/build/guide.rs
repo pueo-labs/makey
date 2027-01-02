@@ -320,6 +320,55 @@ pub struct GuideInput<'a> {
     pub print_summary: Option<&'a str>,
 }
 
+/// Step 3 for an ESP32: load the firmware over USB.
+fn load_esp(b: &mut String, d: &Design) {
+    b.push_str("<p>Plug in USB, then load the firmware and watch it start:</p><pre>~/.local/share/makey/bin/pio run -d firmware -e board -t upload\n~/.local/share/makey/bin/pio device monitor -d firmware -e board</pre>");
+    match d.board.mcu.as_str() {
+        "ESP32-S3" => b.push_str("<p>The first time, this board has to be told to listen: hold BOOT, press and release RESET, then let go of BOOT. After that first upload, press RESET once.</p>"),
+        "ESP32-C6" => b.push_str("<p>If the upload cannot connect, unplug the board, hold its B button while plugging it in again, and retry. Press its R button afterwards.</p>"),
+        _ => {}
+    }
+    b.push_str(if d.parts.is_empty() {
+        "<p>It should print <code>MAKEY READY</code>.</p>"
+    } else {
+        "<p>Each part should print <code>ok</code>. <code>MISSING</code> means a cable, address or power problem on that part. Unplug, fix it, and it is found again within seconds.</p>"
+    });
+    b.push_str("<p>If you missed those lines, type <code>status</code> and press Enter.</p>");
+    if d.parts.iter().any(|p| p.part.driver == "ds3231") {
+        b.push_str("<p>Set the clock the same way, with your own date and time: <code>time 2027-01-31 18:30:00</code>.</p>");
+    }
+    if d.copies > 1 {
+        let _ = write!(
+            b,
+            "<p>Load the same program onto every board. Then give each its number: in the monitor, type <code>unit 0</code> and press Enter, <code>unit 1</code> on the next, up to <code>unit {}</code>. Write the number on the case.</p>",
+            d.copies - 1
+        );
+    }
+}
+
+/// Step 3 for a Raspberry Pi: copy the program over and install it.
+fn load_pi(b: &mut String, d: &Design) {
+    b.push_str("<p>Write 64-bit Raspberry Pi OS (Trixie) to the memory card with Raspberry Pi Imager. In its settings choose a user name and password, your Wi-Fi, and turn on SSH. Put the card in and connect the power supply.</p>");
+    b.push_str("<p>Then, on your computer, in this project's folder. Use your own user name, and the Pi's name if you changed it:</p><pre>scp -r software pi@raspberrypi.local:\nssh pi@raspberrypi.local\nbash software/install.sh</pre>");
+    let _ = write!(
+        b,
+        "<p>The installer turns on the pins, adds the libraries and starts the program with the Pi. If it asks for a restart, do that. See what the program says with:</p><pre>journalctl --user-unit makey-{} -f</pre>",
+        esc(&d.slug)
+    );
+    b.push_str(if d.parts.is_empty() {
+        "<p>It should print <code>MAKEY READY</code>.</p>"
+    } else {
+        "<p>Each part should print <code>ok</code>. <code>MISSING</code> means a cable, address or power problem on that part. Shut the Pi down with <code>sudo poweroff</code> and unplug it before you change a wire.</p>"
+    });
+    if d.copies > 1 {
+        let _ = write!(
+            b,
+            "<p>Load the same program onto every Pi. Then give each its number: <code>bash software/install.sh --unit 0</code>, then 1 on the next, up to {}. Write the number on the case.</p>",
+            d.copies - 1
+        );
+    }
+}
+
 pub fn html(g: &GuideInput) -> String {
     let d = g.design;
     let pi = d.board.is_pi();
@@ -436,7 +485,7 @@ pub fn html(g: &GuideInput) -> String {
             "<p>Solder these wires to the controller:</p>"
         });
         if d.carrier {
-            b.push_str("<p><strong>Before paying for a board:</strong> join the parts on a breadboard and run the firmware. Ask someone who makes boards to look at <code>build/carrier/schematic.pdf</code> if you can, and order the smallest quantity.</p>");
+            b.push_str("<p><strong>Before paying for a board:</strong> join the parts on a breadboard and run the program. Ask someone who makes boards to look at <code>build/carrier/schematic.pdf</code> if you can, and order the smallest quantity.</p>");
         }
         if let Some(png) = g.carrier_picture {
             let _ = write!(
@@ -489,31 +538,14 @@ pub fn html(g: &GuideInput) -> String {
     if d.parts.iter().any(|p| p.part.driver == "ds3231") {
         b.push_str("<p>Put the coin cell in the clock, flat side up. Without it the clock forgets the time whenever the power goes.</p>");
     }
-    b.push_str("<p>Plug in USB, then load the firmware and watch it start:</p><pre>~/.local/share/makey/bin/pio run -d firmware -e board -t upload\n~/.local/share/makey/bin/pio device monitor -d firmware -e board</pre>");
-    match d.board.mcu.as_str() {
-        "ESP32-S3" => b.push_str("<p>The first time, this board has to be told to listen: hold BOOT, press and release RESET, then let go of BOOT. After that first upload, press RESET once.</p>"),
-        "ESP32-C6" => b.push_str("<p>If the upload cannot connect, unplug the board, hold its B button while plugging it in again, and retry. Press its R button afterwards.</p>"),
-        _ => {}
-    }
-    b.push_str(if d.parts.is_empty() {
-        "<p>It should print <code>MAKEY READY</code>.</p>"
+    if pi {
+        load_pi(&mut b, d);
     } else {
-        "<p>Each part should print <code>ok</code>. <code>MISSING</code> means a cable, address or power problem on that part. Unplug, fix it, and it is found again within seconds.</p>"
-    });
-    b.push_str("<p>If you missed those lines, type <code>status</code> and press Enter.</p>");
-    if d.parts.iter().any(|p| p.part.driver == "ds3231") {
-        b.push_str("<p>Set the clock the same way, with your own date and time: <code>time 2027-01-31 18:30:00</code>.</p>");
-    }
-    if d.copies > 1 {
-        let _ = write!(
-            b,
-            "<p>Load the same program onto every board. Then give each its number: in the monitor, type <code>unit 0</code> and press Enter, <code>unit 1</code> on the next, up to <code>unit {}</code>. Write the number on the case.</p>",
-            d.copies - 1
-        );
+        load_esp(&mut b, d);
     }
     if !g.screens.is_empty() {
         b.push_str(
-            "<p>The screen in the emulator, with made-up readings:</p><div class=\"screens\">",
+            "<p>The screen in the test run, with made-up readings:</p><div class=\"screens\">",
         );
         for (name, png) in g.screens {
             let _ = write!(
@@ -543,12 +575,34 @@ pub fn html(g: &GuideInput) -> String {
         .into_iter()
         .filter(|o| g.layout.fences.is_empty() || *o != "controller")
         .collect();
-    if !screwed.is_empty() {
+    if pi {
+        b.push_str("<li>Shut the Pi down with <code>sudo poweroff</code> and unplug it. Leave the memory card in: you cannot reach it once the case is closed.</li>");
+        if d.board.also.iter().any(|a| a == "cooler") {
+            b.push_str("<li>Fit the cooler to the Pi if you have not yet.</li>");
+        }
+        b.push_str(if d.carrier {
+            "<li>Lower the Pi onto its four posts, sockets towards their openings. Screw a stand-off through each corner hole into the post below. Press your board straight down onto the 40 pins, count that none sticks out beside it, and fix it to the stand-offs with the M2.5 screws.</li>"
+        } else {
+            "<li>Lower the Pi onto its four posts, sockets towards their openings, and screw it down. Tighten gently; the screws cut their own thread.</li>"
+        });
+        let rest: Vec<&str> = screwed
+            .iter()
+            .copied()
+            .filter(|o| !matches!(*o, "controller" | "carrier"))
+            .collect();
+        if !rest.is_empty() {
+            let _ = write!(
+                b,
+                "<li>Screw {} to the other posts.</li>",
+                esc(&and_list(&rest))
+            );
+        }
+    } else if !screwed.is_empty() {
         let _ = write!(
             b,
             "<li>Unplug USB. Screw {} to the posts in the base, with the USB socket facing its opening. Tighten gently; the screws cut their own thread.{}</li>",
             esc(&and_list(&screwed)),
-            if d.carrier && !pi {
+            if d.carrier {
                 " One carrier screw sits under the controller: lift the controller off, fit the screws, then plug it back in."
             } else {
                 ""
@@ -567,9 +621,9 @@ pub fn html(g: &GuideInput) -> String {
         b.push_str("<li>Feed the wires of the outside parts through the side opening and tie a knot or cable tie inside as strain relief.</li>");
     }
     b.push_str(if g.cables.is_empty() {
-        "<li>Plug in USB and check that it still starts.</li><li>Close the lid and fit the four corner screws.</li></ol>"
+        "<li>Connect the power and check that it still starts.</li><li>Close the lid and fit the four corner screws.</li></ol>"
     } else {
-        "<li>Reconnect the cables with the lid beside the base, plug in USB and check that everything still says <code>ok</code>.</li><li>Close the lid without pinching a cable and fit the four corner screws.</li></ol>"
+        "<li>Reconnect the cables with the lid beside the base, connect the power and check that everything still says <code>ok</code>.</li><li>Close the lid without pinching a cable and fit the four corner screws.</li></ol>"
     });
 
     if !d.how_to_use.is_empty() {
@@ -579,7 +633,16 @@ pub fn html(g: &GuideInput) -> String {
         }
         b.push_str("</ul>");
     }
-    b.push_str("<h2>5. Make it yours</h2><p>What it does lives in <code>firmware/src/app.cpp</code>. Change that file, or ask an agent to, then run <code>makey make</code> again. It never overwrites that file.</p>");
+    let _ = write!(
+        b,
+        "<h2>5. Make it yours</h2><p>What it does lives in <code>{}</code>. Change that file, or ask an agent to, then run <code>makey make</code> again. It never overwrites that file.{}</p>",
+        super::make::your_code(d),
+        if pi {
+            " Then copy the folder to the Pi and run the installer again, as in step 3."
+        } else {
+            ""
+        }
+    );
     format!(
         "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{}</title><style>{}</style></head><body><main>{b}</main>{}</body></html>\n",
         esc(&d.name),

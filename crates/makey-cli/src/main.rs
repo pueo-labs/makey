@@ -296,7 +296,8 @@ fn build_command(cli: &Cli) -> Option<makey_core::error::MakeyResult<ExitCode>> 
                 skip_carrier: *skip_carrier,
                 progress: !cli.json,
             };
-            if !cli.json && !skip_firmware && !cli.project_root.join("firmware/.pio").exists() {
+            let firmware = cli.project_root.join("firmware");
+            if !cli.json && !skip_firmware && firmware.exists() && !firmware.join(".pio").exists() {
                 eprintln!("The first firmware build of a project takes a few minutes.");
             }
             Some(make::make(&cli.project_root, opts).map(|r| {

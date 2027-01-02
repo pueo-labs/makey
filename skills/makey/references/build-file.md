@@ -28,7 +28,9 @@
 | `copies` | How many to make, 1 to 50, for things that work as a group. Default 1. The program is the same on every board and reads its number from `unit`. |
 | `how_to_use` | Lines for the guide: where to put it, and what each control does. Write these once the program is finished. |
 
-Only `name`, `idea` and `parts` are required. `parts` may be left out when `wireless` is true: a radio node needs nothing else. `xiao-esp32c6` is the small, cheap choice for that; it takes no other parts yet. Unknown fields are refused.
+Only `name`, `idea` and `parts` are required. `parts` may be left out when `wireless` is true: a radio node needs nothing else. `xiao-esp32c6` is the small, cheap choice for that; it takes no other parts yet.
+
+`pi-zero-2w` and `pi-5` are never picked by `auto`. Parts that need wires get a board that sits on the 40-pin header. One set of LEDs at most. Unknown fields are refused.
 
 ## When the design is refused
 

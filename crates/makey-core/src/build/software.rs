@@ -1,7 +1,7 @@
 //! Generates and checks the Python program for a Raspberry Pi, the counterpart
 //! of `firmware.rs`. `app.py` belongs to the maker and is only written while it
 //! is still the untouched starter; everything else is regenerated.
-use super::design::{Design, Placed};
+use super::design::{Design, PartUse, Placed};
 use super::make::{Check, FirmwareResult, Status, failed, no_tool, pick_screens, write};
 use super::{firmware, render, toolchain};
 use crate::error::{MakeyError, MakeyResult};
@@ -449,7 +449,7 @@ fn install_sh(d: &Design) -> String {
     s
 }
 
-/// Every file of the program. `d` must pass `check_names`.
+/// Every file of the program. `design.rs` has already refused unusable names.
 pub fn generate(d: &Design) -> Software {
     let mut files = vec![
         ("software/main.py".to_string(), MAIN.to_string()),
@@ -589,12 +589,8 @@ fn starter_app(d: &Design) -> String {
 }
 
 /// Refuses part names that would break a Python program.
-pub fn check_names(d: &Design) -> MakeyResult<()> {
-    match d
-        .parts
-        .iter()
-        .find(|p| RESERVED_IDS.contains(&p.id.as_str()))
-    {
+pub fn check_names(parts: &[PartUse]) -> MakeyResult<()> {
+    match parts.iter().find(|p| RESERVED_IDS.contains(&p.id.as_str())) {
         Some(p) => Err(MakeyError::InvalidInput(format!(
             "part id '{}' already means something in Python. Choose another name",
             p.id
@@ -606,7 +602,6 @@ pub fn check_names(d: &Design) -> MakeyResult<()> {
 /// Writes the program. `app.py` belongs to the person: it is only replaced while
 /// it is still exactly the starter Makey wrote.
 pub fn write_sources(d: &Design, root: &Path) -> MakeyResult<()> {
-    check_names(d)?;
     for p in ["software", "software/makey_parts"] {
         if fs::symlink_metadata(root.join(p)).is_ok_and(|m| m.file_type().is_symlink()) {
             return Err(MakeyError::InvalidInput(format!(
@@ -637,6 +632,16 @@ pub fn write_sources(d: &Design, root: &Path) -> MakeyResult<()> {
         write(&starter, sw.app_py.as_bytes())?;
     }
     Ok(())
+}
+
+/// What the parts of this design offer, for someone writing `app.py`.
+pub fn part_docs(d: &Design) -> String {
+    let used: BTreeSet<&str> = d.parts.iter().map(|p| p.part.driver.as_str()).collect();
+    let mut s = hardware_py(d);
+    for id in used {
+        let _ = write!(s, "\n# --- makey_parts/{id}.py\n{}", driver(id).source);
+    }
+    s
 }
 
 /// Checks the program in `software/` and runs it with made-up readings. Works

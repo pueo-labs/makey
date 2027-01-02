@@ -8,7 +8,7 @@ use super::guide::{self, Cable, GuideInput, Shopping};
 use super::library::library;
 use super::render;
 use super::toolchain::{self, Run};
-use super::{BUILD_FILENAME, firmware};
+use super::{BUILD_FILENAME, firmware, software};
 use crate::cad::{self, ParsedMesh, Triangle};
 use crate::error::{MakeyError, MakeyResult};
 use serde::Serialize;
@@ -280,9 +280,21 @@ fn fresh_build_dir(root: &Path, file: &BuildFile, opts: Options) -> MakeyResult<
     Ok(dir)
 }
 
+/// The file that holds what the device does.
+pub(super) fn your_code(d: &Design) -> &'static str {
+    if d.board.is_pi() {
+        "software/app.py"
+    } else {
+        "firmware/src/app.cpp"
+    }
+}
+
 /// Writes the generated sources. `app.cpp` belongs to the person: it is only
 /// replaced while it is still exactly the starter Makey wrote.
 fn write_sources(d: &Design, root: &Path) -> MakeyResult<()> {
+    if d.board.is_pi() {
+        return software::write_sources(d, root);
+    }
     let fw = firmware::generate(d);
     let dir = root.join("firmware");
     write(&dir.join("platformio.ini"), fw.platformio_ini.as_bytes())?;
@@ -1163,8 +1175,12 @@ pub fn make(root: &Path, opts: Options) -> MakeyResult<Report> {
                     ..Default::default()
                 });
             }
-            let r = make_firmware(&d, &root, &build);
-            done("firmware");
+            let r = if d.board.is_pi() {
+                software::make_software(&d, &root, &build)
+            } else {
+                make_firmware(&d, &root, &build)
+            };
+            done("program");
             r
         });
         let p = s.spawn(|| match (d.carrier, opts.skip_carrier) {
@@ -1206,7 +1222,7 @@ pub fn make(root: &Path, opts: Options) -> MakeyResult<Report> {
     let mut files = BTreeMap::from([
         ("guide", "build/guide.html".to_string()),
         ("report", "build/report.json".to_string()),
-        ("your_code", "firmware/src/app.cpp".to_string()),
+        ("your_code", your_code(&d).to_string()),
     ]);
     let tris: Option<(&[Triangle], &[Triangle])> = case_r
         .meshes
