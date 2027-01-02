@@ -6,7 +6,7 @@
 #
 #   scripts/setup-tools.sh            everything
 #   scripts/setup-tools.sh cad pio    only the named parts
-#                                     (cad, pio, qemu, router, slicer, kicad)
+#                                     (cad, pio, qemu, pi, router, slicer, kicad)
 set -euo pipefail
 
 HOME_DIR="${MAKEY_HOME:-$HOME/.local/share/makey}"
@@ -34,19 +34,20 @@ fetch() {
 
 shim() { cat >"$BIN/$1.new"; chmod +x "$BIN/$1.new"; mv "$BIN/$1.new" "$BIN/$1"; }
 
-venv() { # venv NAME PACKAGE==VERSION
+venv() { # venv NAME PYTHON PACKAGE==VERSION...
+  local name="$1" py="$2"; shift 2
   if command -v uv >/dev/null; then
-    [ -x "$HOME_DIR/$1/bin/python" ] || uv venv --quiet --seed --python 3.12 "$HOME_DIR/$1"
-    uv pip install --quiet --python "$HOME_DIR/$1/bin/python" "$2"
+    [ -x "$HOME_DIR/$name/bin/python" ] || uv venv --quiet --seed --python "$py" "$HOME_DIR/$name"
+    uv pip install --quiet --python "$HOME_DIR/$name/bin/python" "$@"
   else
-    command -v python3.12 >/dev/null || die "install uv or Python 3.12"
-    [ -x "$HOME_DIR/$1/bin/python" ] || python3.12 -m venv "$HOME_DIR/$1"
-    "$HOME_DIR/$1/bin/python" -m pip install --quiet "$2"
+    command -v "python$py" >/dev/null || die "install uv or Python $py"
+    [ -x "$HOME_DIR/$name/bin/python" ] || "python$py" -m venv "$HOME_DIR/$name"
+    "$HOME_DIR/$name/bin/python" -m pip install --quiet "$@"
   fi
 }
 
 install_cad() {
-  venv cad build123d==0.15.0
+  venv cad 3.12 build123d==0.15.0
   shim cad-python <<EOF
 #!/bin/sh
 exec "$HOME_DIR/cad/bin/python" "\$@"
@@ -54,7 +55,7 @@ EOF
 }
 
 install_pio() {
-  venv pio platformio==6.2.0
+  venv pio 3.12 platformio==6.2.0
   shim pio <<EOF
 #!/bin/sh
 export PLATFORMIO_CORE_DIR="$HOME_DIR/pio-core" PLATFORMIO_SETTING_ENABLE_TELEMETRY=no
@@ -88,6 +89,17 @@ LD_LIBRARY_PATH="$HOME_DIR/qemu/lib" exec "$HOME_DIR/qemu/bin/qemu-system-riscv3
 EOF
   "$BIN/qemu-esp" --version >/dev/null || die "the emulator does not start. If a library is missing above, install SDL2, pixman and GLib.
   Debian or Ubuntu: sudo apt install libsdl2-2.0-0 libpixman-1-0 libglib2.0-0"
+}
+
+# Runs Raspberry Pi programs with made-up readings. The same Python as Raspberry
+# Pi OS, and the same Pillow as templates/pi/packages.json.
+install_pi() {
+  venv pi 3.13 pillow==13.0.0 pyflakes==4.1.0
+  shim pi-python <<EOF
+#!/bin/sh
+exec "$HOME_DIR/pi/bin/python" "\$@"
+EOF
+  "$BIN/pi-python" -I -c "import PIL.Image, pyflakes.checker" || die "the Raspberry Pi test environment does not start"
 }
 
 install_router() {
@@ -126,10 +138,10 @@ install_kicad() {
   container_shim kicad-python "$KICAD_IMAGE" python3
 }
 
-[ $# -gt 0 ] || set -- cad pio qemu router slicer kicad
+[ $# -gt 0 ] || set -- cad pio qemu pi router slicer kicad
 for part in "$@"; do
   case "$part" in
-    cad|pio|qemu|router|slicer|kicad) say "$part"; "install_$part" ;;
+    cad|pio|qemu|pi|router|slicer|kicad) say "$part"; "install_$part" ;;
     *) die "unknown part '$part'" ;;
   esac
 done

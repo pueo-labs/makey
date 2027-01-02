@@ -38,7 +38,7 @@ pub struct Check {
 }
 
 impl Check {
-    fn new(id: &'static str, status: Status, summary: impl Into<String>) -> Self {
+    pub(super) fn new(id: &'static str, status: Status, summary: impl Into<String>) -> Self {
         Self {
             id,
             status,
@@ -46,7 +46,7 @@ impl Check {
             details: vec![],
         }
     }
-    fn with(mut self, details: Vec<String>) -> Self {
+    pub(super) fn with(mut self, details: Vec<String>) -> Self {
         self.details = details;
         self
     }
@@ -303,7 +303,7 @@ fn write_sources(d: &Design, root: &Path) -> MakeyResult<()> {
     Ok(())
 }
 
-fn failed(r: &Run, what: &str) -> Vec<String> {
+pub(super) fn failed(r: &Run, what: &str) -> Vec<String> {
     let mut v = vec![if r.timed_out {
         format!("{what} took too long and was stopped")
     } else {
@@ -324,7 +324,7 @@ fn shorten(mut v: Vec<String>) -> Vec<String> {
     v
 }
 
-fn no_tool(id: &'static str, what: &str, tool: &str) -> Check {
+pub(super) fn no_tool(id: &'static str, what: &str, tool: &str) -> Check {
     Check::new(
         id,
         Status::Skipped,
@@ -493,10 +493,10 @@ fn make_case(d: &Design, l: &Layout, dir: &Path) -> MakeyResult<CaseResult> {
 }
 
 #[derive(Default)]
-struct FirmwareResult {
-    checks: Vec<Check>,
+pub struct FirmwareResult {
+    pub checks: Vec<Check>,
     /// Name, PNG
-    screens: Vec<(String, Vec<u8>)>,
+    pub screens: Vec<(String, Vec<u8>)>,
 }
 
 /// Lays out every file as it sits in flash. `metadata` is PlatformIO's own list

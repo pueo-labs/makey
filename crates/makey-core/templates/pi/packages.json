@@ -1,0 +1,324 @@
+{
+ "adafruit-blinka": {
+  "version": "10.6.0",
+  "needs": [
+   "adafruit-circuitpython-typing",
+   "adafruit-platformdetect",
+   "adafruit-pureio",
+   "binho-host-adapter",
+   "packaging",
+   "pyftdi",
+   "sysv-ipc"
+  ],
+  "sha256": [
+   "433568ef6a8741cb6cd343d1012be0f8f666bef8122e236a2432982586ba7bc0"
+  ]
+ },
+ "adafruit-circuitpython-apds9960": {
+  "version": "3.1.20",
+  "needs": [
+   "adafruit-blinka",
+   "adafruit-circuitpython-busdevice",
+   "adafruit-circuitpython-register"
+  ],
+  "sha256": [
+   "59910d0faf6d1b30e0b9a2944490cd2f4aaf74a330acb80abde99189946fe065"
+  ]
+ },
+ "adafruit-circuitpython-busdevice": {
+  "version": "5.2.17",
+  "needs": [
+   "adafruit-blinka",
+   "adafruit-circuitpython-typing"
+  ],
+  "sha256": [
+   "5a834fbe0b88b07d20494bec566815da154aa4b1b668e2e665277b34b3578e44"
+  ]
+ },
+ "adafruit-circuitpython-connectionmanager": {
+  "version": "3.1.8",
+  "needs": [
+   "adafruit-blinka"
+  ],
+  "sha256": [
+   "f93e27874a840f728b5cdbb1bcf0aee4e75ed1c0ba46b4562606ac3ac3ea2cca"
+  ]
+ },
+ "adafruit-circuitpython-drv2605": {
+  "version": "1.3.10",
+  "needs": [
+   "adafruit-blinka",
+   "adafruit-circuitpython-busdevice"
+  ],
+  "sha256": [
+   "e3c935189cf2ad1491ffee5e81d218cf99b4dcc2c4925290271e3f00030db8f2"
+  ]
+ },
+ "adafruit-circuitpython-ds3231": {
+  "version": "2.4.28",
+  "needs": [
+   "adafruit-blinka",
+   "adafruit-circuitpython-busdevice",
+   "adafruit-circuitpython-register"
+  ],
+  "sha256": [
+   "a78933ff6e0974f86f0c301f1b11494e1fce026116dbf0c2d619061ccb6af37a"
+  ]
+ },
+ "adafruit-circuitpython-framebuf": {
+  "version": "1.6.12",
+  "needs": [
+   "adafruit-blinka"
+  ],
+  "sha256": [
+   "b9c04fdacca6660ecb6c3ec4f4cad5b79416913d68fb46e98aa8af22e1d2d08b"
+  ]
+ },
+ "adafruit-circuitpython-lis3dh": {
+  "version": "5.2.10",
+  "needs": [
+   "adafruit-blinka",
+   "adafruit-circuitpython-busdevice"
+  ],
+  "sha256": [
+   "59dfcd050ecc1f7388a7d99f8995c053226f4a930e53a51f1ef6c10ad6cea623"
+  ]
+ },
+ "adafruit-circuitpython-lsm6ds": {
+  "version": "4.6.3",
+  "needs": [
+   "adafruit-blinka",
+   "adafruit-circuitpython-busdevice",
+   "adafruit-circuitpython-register"
+  ],
+  "sha256": [
+   "079351c8ef3ce9a375ad617664a59aad276a16c3891844d7ee30f9583147d6b2"
+  ]
+ },
+ "adafruit-circuitpython-ltr390": {
+  "version": "1.1.25",
+  "needs": [
+   "adafruit-blinka",
+   "adafruit-circuitpython-busdevice",
+   "adafruit-circuitpython-register"
+  ],
+  "sha256": [
+   "baade32ce8b6ba8f163f2055b38c75ff4f8ea1a4ec54308e2be164f2bb9f0989"
+  ]
+ },
+ "adafruit-circuitpython-pixelbuf": {
+  "version": "2.1.0",
+  "needs": [
+   "adafruit-blinka"
+  ],
+  "sha256": [
+   "6ac47751fea2e64c8f7c4e93980ee560debad40dda5f646fdcb90a7ff44a12c3"
+  ]
+ },
+ "adafruit-circuitpython-register": {
+  "version": "1.13.0",
+  "needs": [
+   "adafruit-blinka",
+   "adafruit-circuitpython-busdevice",
+   "adafruit-circuitpython-typing",
+   "typing-extensions"
+  ],
+  "sha256": [
+   "fba55bf5d2cde3af77b7a8f9d7d97a6dc08697cff0d5977edadf83b90745066d"
+  ]
+ },
+ "adafruit-circuitpython-requests": {
+  "version": "4.1.19",
+  "needs": [
+   "adafruit-blinka",
+   "adafruit-circuitpython-connectionmanager"
+  ],
+  "sha256": [
+   "26f24663a5496acd69a6ded67c66e1709ea6e9e5d56667357ad9b0d227e31c9f"
+  ]
+ },
+ "adafruit-circuitpython-scd4x": {
+  "version": "1.4.13",
+  "needs": [
+   "adafruit-blinka",
+   "adafruit-circuitpython-busdevice"
+  ],
+  "sha256": [
+   "e860484bc81fb02c3d4e966dfb4e78a21363530c5d3b88c3cf49f67dc1bf3dac"
+  ]
+ },
+ "adafruit-circuitpython-seesaw": {
+  "version": "1.18.2",
+  "needs": [
+   "adafruit-blinka",
+   "adafruit-circuitpython-busdevice",
+   "adafruit-circuitpython-pixelbuf"
+  ],
+  "sha256": [
+   "d1b39e8b1144403c468a6995dab38ac36757f9ce485513b18b0a52a1292c2f32"
+  ]
+ },
+ "adafruit-circuitpython-sht4x": {
+  "version": "1.0.27",
+  "needs": [
+   "adafruit-blinka",
+   "adafruit-circuitpython-busdevice"
+  ],
+  "sha256": [
+   "4021cca3ea2d530c42219ed971d5a891b5bcc220801d010e4250203eb2c492da"
+  ]
+ },
+ "adafruit-circuitpython-ssd1306": {
+  "version": "2.12.24",
+  "needs": [
+   "adafruit-blinka",
+   "adafruit-circuitpython-busdevice",
+   "adafruit-circuitpython-framebuf"
+  ],
+  "sha256": [
+   "f6bc9bf726cc7f8f8c79e1156d785a73dbf8770d64c2b78ec58396d4bfca4e1a"
+  ]
+ },
+ "adafruit-circuitpython-typing": {
+  "version": "1.13.0",
+  "needs": [
+   "adafruit-blinka",
+   "adafruit-circuitpython-busdevice",
+   "adafruit-circuitpython-requests",
+   "typing-extensions"
+  ],
+  "sha256": [
+   "6bfb25ae818a81d569a0048a179815f5944b846edf8f3a2043a84622d8610434"
+  ]
+ },
+ "adafruit-circuitpython-veml7700": {
+  "version": "2.2.2",
+  "needs": [
+   "adafruit-blinka",
+   "adafruit-circuitpython-busdevice",
+   "adafruit-circuitpython-register"
+  ],
+  "sha256": [
+   "a80071ae4fd1f73dda2f68510c3e7f516dac21979978bb3c40f1b45a316530db"
+  ]
+ },
+ "adafruit-circuitpython-vl53l1x": {
+  "version": "1.2.9",
+  "needs": [
+   "adafruit-blinka",
+   "adafruit-circuitpython-busdevice"
+  ],
+  "sha256": [
+   "9032113ef6b4340a9d9ec5182213f618b9a38900d82a9e8b140ce47a12ddcd53"
+  ]
+ },
+ "adafruit-platformdetect": {
+  "version": "3.91.0",
+  "needs": [],
+  "sha256": [
+   "aef83ad4925214535d24ce42b3aa56e6ca58df9f8f5f0597c8637128dd113fd2"
+  ]
+ },
+ "adafruit-pureio": {
+  "version": "1.1.13",
+  "needs": [],
+  "sha256": [
+   "61474ce21b67bc1fc2daca9b4e184f33e9cbe33e12dcbbe79c6c24519113bde0"
+  ]
+ },
+ "binho-host-adapter": {
+  "version": "0.1.6",
+  "needs": [
+   "pyserial"
+  ],
+  "sha256": [
+   "f71ca176c1e2fc1a5dce128beb286da217555c6c7c805f2ed282a6f3507ec277"
+  ]
+ },
+ "colorzero": {
+  "version": "2.0",
+  "needs": [
+   "setuptools"
+  ],
+  "sha256": [
+   "0e60d743a6b8071498a56465f7719c96a5e92928f858bab1be2a0d606c9aa0f8"
+  ]
+ },
+ "gpiozero": {
+  "version": "2.0.1.post3",
+  "needs": [
+   "colorzero"
+  ],
+  "sha256": [
+   "d491734803a9bc6036602e6b8bbd73fb25c33da88de0fcd11a40e890b8bc2d3b"
+  ]
+ },
+ "packaging": {
+  "version": "26.4",
+  "needs": [],
+  "sha256": [
+   "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2"
+  ]
+ },
+ "pillow": {
+  "version": "13.0.0",
+  "needs": [],
+  "sha256": [
+   "19b66ca0a4d25cc0200b381ce824c7ea090db61427315e73cfb05dbf1b35c369",
+   "5f56499c1a74d2b862beb0c33b8016f99d095858455df9d21583bbbc1c15b582"
+  ]
+ },
+ "pyftdi": {
+  "version": "0.57.2",
+  "needs": [
+   "pyserial",
+   "pyusb"
+  ],
+  "sha256": [
+   "dec3acdc262594d8b1850a6aee608b861c2973f90011faf5cccae3107d3c67a4"
+  ]
+ },
+ "pyserial": {
+  "version": "3.5",
+  "needs": [],
+  "sha256": [
+   "c4451db6ba391ca6ca299fb3ec7bae67a5c55dde170964c7a14ceefec02f2cf0"
+  ]
+ },
+ "pyusb": {
+  "version": "1.3.1",
+  "needs": [],
+  "sha256": [
+   "bf9b754557af4717fe80c2b07cc2b923a9151f5c08d17bdb5345dac09d6a0430"
+  ]
+ },
+ "setuptools": {
+  "version": "84.2.1",
+  "needs": [],
+  "sha256": [
+   "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2"
+  ]
+ },
+ "smbus2": {
+  "version": "0.6.1",
+  "needs": [],
+  "sha256": [
+   "650feeb27ca0ed58b07db4c10201c2a662c41305b7bf6e5fab9d888056f48180"
+  ]
+ },
+ "sysv-ipc": {
+  "version": "1.2.0",
+  "needs": [],
+  "sha256": [
+   "977f0e313c2e663000f0c316682ea2c3f6d2f86bbbdb1bcd274fea244a211df0",
+   "f0b40e147277a954c41f94207dfab402bfa8371198c191b826d833b40c5e83e9"
+  ]
+ },
+ "typing-extensions": {
+  "version": "4.16.0",
+  "needs": [],
+  "sha256": [
+   "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+  ]
+ }
+}
